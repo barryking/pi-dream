@@ -1,6 +1,6 @@
 {
   "name": "pi-dream",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Durable, reviewable memory stores and asynchronous dreams for Pi.",
   "author": "Barry King",
   "type": "module",
@@ -14,9 +14,9 @@
   "bugs": {
     "url": "https://github.com/barryking/pi-dream/issues"
   },
-  "files": ["extensions", "src", "README.md", "LICENSE"],
+  "files": ["index.ts", "extensions", "src", "README.md", "LICENSE"],
   "pi": {
-    "extensions": ["./extensions/pi-dream.ts"]
+    "extensions": ["./index.ts"]
   },
   "scripts": {
     "test": "tsx --test test/**/*.test.ts",

@@ -15,7 +15,7 @@ test("Pi Dream explains how to start when Pi is outside a Git repository", { tim
   const plainFolder = join(root, "notes");
   const dataRoot = join(root, "dream");
   await mkdir(plainFolder, { recursive: true });
-  const extension = resolve(process.cwd(), "extensions", "pi-dream.ts");
+  const extension = resolve(process.cwd(), "index.ts");
   const input = `${JSON.stringify({ id: "run", type: "prompt", message: "/dream run --yes" })}\n`;
 
   const stdout = await runPi(plainFolder, dataRoot, extension, input);
@@ -37,7 +37,7 @@ test("Pi loads the package extension, attaches a Store, and serves its command t
   const otherRepository = await realpath(otherRepositoryPath);
   await execute("git", ["init", "-q"], { cwd: repository });
   await execute("git", ["init", "-q"], { cwd: otherRepository });
-  const extension = resolve(process.cwd(), "extensions", "pi-dream.ts");
+  const extension = resolve(process.cwd(), "index.ts");
   const input = `${JSON.stringify({ id: "commands", type: "get_commands" })}\n${JSON.stringify({ id: "status", type: "prompt", message: "/memory status" })}\n`;
   const stdout = await runPi(repository, dataRoot, extension, input);
   assert.match(stdout, /"name":"memory"/);
@@ -84,7 +84,7 @@ test("Pi runs, reviews, promotes, and discards dreams across real sessions", { t
   await createCompletedSession(repository, agentRoot, "Remember that releases use blue-green deployment.");
   assert.equal((await listCompletedSessions(repository, agentRoot)).length, 1);
   const fakeWorker = await createFakeWorker(root);
-  const extension = resolve(process.cwd(), "extensions", "pi-dream.ts");
+  const extension = resolve(process.cwd(), "index.ts");
   const environment = { PI_CODING_AGENT_DIR: agentRoot, PI_DREAM_WORKER_COMMAND: fakeWorker };
 
   let firstDream = "";
