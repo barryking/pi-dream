@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { StoreRecord } from "../../src/domain/store.ts";
+import { registerDreamCommand } from "../../src/extension/dream-command.ts";
+import type { Runtime } from "../../src/extension/runtime.ts";
+
+test("leaving View memory returns to the Dream home", async () => {
+  const repository: StoreRecord = {
+    id: "store_repository",
+    name: "Agent Bench",
+    description: "Agent Bench memory",
+    scope: "repository",
+    scopeId: "repo_agent_bench",
+    lineageId: "lineage_agent_bench",
+    ref: "refs/pi-dream/store_repository",
+    head: "abc123",
+    state: "active",
+    createdAt: "2026-08-04T00:00:00.000Z",
+    updatedAt: "2026-08-04T00:00:00.000Z",
+  };
+  const registry = {
+    schemaVersion: 1 as const,
+    stores: { [repository.id]: repository },
+    activeMappings: {},
+    repositoryAliases: {},
+    attachments: { "session-one": [{ storeId: repository.id }] },
+  };
+  const runtime = {
+    registry: { read: async () => registry, store: async () => repository },
+    workspaces: { memberships: async () => [], primaryStore: async () => undefined },
+    sessions: { eligible: async () => [] },
+    dreams: { list: async () => [] },
+    sessionMemory: { mode: () => "repository_only" },
+    stores: { listMemoryDocuments: async () => [] },
+  } as unknown as Runtime;
+  let handler: ((args: string, ctx: ExtensionCommandContext) => Promise<void>) | undefined;
+  const pi = {
+    registerCommand: (_name: string, command: { handler: typeof handler }) => { handler = command.handler; },
+  } as unknown as ExtensionAPI;
+  registerDreamCommand(pi, runtime);
+  const answers = ["View memory", "Back", undefined];
+  const titles: string[] = [];
+  const ctx = {
+    hasUI: true,
+    cwd: "/repository",
+    sessionManager: { getSessionId: () => "session-one" },
+    ui: { select: async (title: string) => { titles.push(title); return answers.shift(); } },
+  } as unknown as ExtensionCommandContext;
+
+  await handler?.("", ctx);
+
+  assert.equal(titles.filter((title) => title.startsWith("☾ Pi Dream — Agent Bench")).length, 2);
+});

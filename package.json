@@ -1,0 +1,37 @@
+{
+  "name": "pi-dream",
+  "version": "0.1.0",
+  "description": "Durable, reviewable memory stores and asynchronous dreams for Pi.",
+  "author": "Barry King",
+  "type": "module",
+  "license": "MIT",
+  "keywords": ["pi-package", "pi", "memory", "agent"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/barryking/pi-dream.git"
+  },
+  "homepage": "https://github.com/barryking/pi-dream#readme",
+  "bugs": {
+    "url": "https://github.com/barryking/pi-dream/issues"
+  },
+  "files": ["extensions", "src", "README.md", "LICENSE"],
+  "pi": {
+    "extensions": ["./extensions/pi-dream.ts"]
+  },
+  "scripts": {
+    "test": "tsx --test test/**/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=0.83.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^0.83.0",
+    "typescript": "^5.9.3",
+    "tsx": "^4.21.0"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}
