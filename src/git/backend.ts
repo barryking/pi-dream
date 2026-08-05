@@ -10,7 +10,14 @@ export class GitStoreBackend {
     return new Promise((resolve, reject) => {
       const child = spawn("git", ["-c", "core.hooksPath=/dev/null", ...args], {
         cwd: options.cwd,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_AUTHOR_NAME: "Pi Dream",
+          GIT_AUTHOR_EMAIL: "pi-dream@localhost",
+          GIT_COMMITTER_NAME: "Pi Dream",
+          GIT_COMMITTER_EMAIL: "pi-dream@localhost",
+        },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";
@@ -42,8 +49,6 @@ export class GitStoreBackend {
     await rm(worktree, { recursive: true, force: true });
     await mkdir(join(worktree, ".."), { recursive: true, mode: 0o700 });
     await this.run(["--git-dir", barePath, "worktree", "add", "--detach", worktree, commit]);
-    await this.run(["config", "user.name", "Pi Dream"], { cwd: worktree });
-    await this.run(["config", "user.email", "pi-dream@localhost"], { cwd: worktree });
   }
 
   async removeWorktree(barePath: string, worktree: string): Promise<void> {
