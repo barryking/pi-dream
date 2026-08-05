@@ -31,6 +31,20 @@ test("/memory status explains that a remembered dream is used in the next sessio
   assert.match(titles[0] ?? "", /original memory snapshot/);
 });
 
+test("Recovery check distinguishes duplicate item summaries and shows the selected item", async () => {
+  const handler = registerHandler({
+    recovery: { scan: async () => [
+      { kind: "interrupted_dream", dreamId: "dream-first", state: "running" },
+      { kind: "interrupted_dream", dreamId: "dream-second", state: "queued" },
+    ] },
+  } as unknown as Runtime);
+  const titles: string[] = [];
+
+  await handler("recover", context(["Interrupted dream (2)", "Close", "Close"], titles));
+
+  assert.match(titles[1] ?? "", /dream-second/);
+});
+
 function registerHandler(runtime: Runtime): (args: string, ctx: ExtensionCommandContext) => Promise<void> {
   let handler: ((args: string, ctx: ExtensionCommandContext) => Promise<void>) | undefined;
   const pi = { registerCommand: (_name: string, command: { handler: typeof handler }) => { handler = command.handler; } } as unknown as ExtensionAPI;

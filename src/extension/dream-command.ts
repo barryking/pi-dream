@@ -56,8 +56,7 @@ async function dreamHome(runtime: Runtime, ctx: ExtensionCommandContext): Promis
     }
     const memberships = await runtime.workspaces.memberships(repository);
     const completedSessions = await runtime.sessions.eligible([ctx.cwd], ctx.sessionManager.getSessionId());
-    const dreams = runtime.dreams as { lastPromotedAt?: (store: StoreRecord) => Promise<Date | undefined> };
-    const lastPromotedAt = dreams.lastPromotedAt ? await dreams.lastPromotedAt(repository) : undefined;
+    const lastPromotedAt = await runtime.dreams.lastPromotedAt(repository);
     const newSessions = completedSessions.filter((session) => !lastPromotedAt || session.modified > lastPromotedAt);
     const candidates = (await scopedDreams(runtime, repository, memberships)).filter((dream) => dream.state === "succeeded");
     const primary = memberships.find((item) => item.primary);

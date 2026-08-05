@@ -22,14 +22,14 @@ export function registerMemoryCommand(pi: ExtensionAPI, runtime: Runtime): void 
 }
 
 function formatRecoveryItem(item: RecoveryItem): string {
-  if (item.kind === "dirty_attachment") return "Unsaved memory from an interrupted session\nPi Dream preserved it without changing or deleting anything. Inspect it before deciding what to keep.";
-  if (item.kind === "missing_attachment_worktree") return "A prior session's memory attachment is missing\nNo memory was deleted. Its session record needs technical review before it can be cleaned up.";
-  if (item.kind === "interrupted_dream") return `A dream was interrupted while ${item.state}\nIts inputs and candidate memory were preserved. Review or discard it deliberately.`;
-  if (item.kind === "interrupted_promotion") return "Remembering a dream was interrupted\nYou can safely resume the promotion.";
-  if (item.kind === "store_head_mismatch") return "A memory version needs technical review\nPi Dream preserved both recorded versions and will not choose one automatically.";
-  if (item.kind === "orphan_candidate") return "A remembered-memory candidate has no matching dream record\nPi Dream kept it for technical review rather than deleting it.";
-  if (item.kind === "orphan_workspace_store") return "A shared memory has no matching connection record\nPi Dream kept it for technical review rather than deleting it.";
-  return "A memory operation lock needs technical review\nPi Dream leaves ambiguous locks untouched to avoid losing work.";
+  if (item.kind === "dirty_attachment") return `Unsaved memory from interrupted session ${item.sessionId}\n${item.worktreePath}\n\nPi Dream preserved it without changing or deleting anything. Inspect it before deciding what to keep.`;
+  if (item.kind === "missing_attachment_worktree") return `Missing prior-session attachment ${item.sessionId}\n${item.worktreePath}\n\nNo memory was deleted. Its session record needs technical review before it can be cleaned up.`;
+  if (item.kind === "interrupted_dream") return `Dream ${item.dreamId} was interrupted while ${item.state}\n\nIts inputs and candidate memory were preserved. Review or discard it deliberately.`;
+  if (item.kind === "interrupted_promotion") return `Remembering dream ${item.dreamId} was interrupted\n\nYou can safely resume the promotion.`;
+  if (item.kind === "store_head_mismatch") return `Memory version needs review: ${item.storeId}\nRecorded: ${item.registryHead}\nGit: ${item.gitHead ?? "missing"}\n\nPi Dream preserved both recorded versions and will not choose one automatically.`;
+  if (item.kind === "orphan_candidate") return `Candidate memory needs review: ${item.storeId}\nDream: ${item.dreamId}\n\nPi Dream kept it for technical review rather than deleting it.`;
+  if (item.kind === "orphan_workspace_store") return `Shared memory needs review: ${item.storeId}\nWorkspace: ${item.workspaceId}\n\nPi Dream kept it for technical review rather than deleting it.`;
+  return `Memory operation lock needs review\n${item.path}\n${item.owner}\n\nPi Dream leaves ambiguous locks untouched to avoid losing work.`;
 }
 
 async function memoryStatus(runtime: Runtime, ctx: ExtensionCommandContext): Promise<void> {
@@ -79,10 +79,10 @@ async function recoveryCheck(runtime: Runtime, ctx: ExtensionCommandContext): Pr
   }
   if (!supportsMenus(ctx)) return notify(ctx, `Recovery check\n\n${items.map(formatRecoveryItem).join("\n\n")}`);
   while (true) {
-    const labels = items.map(recoveryLabel);
-    const selected = await ctx.ui.select(`Recovery check\n\n${items.length} item${items.length === 1 ? "" : "s"} need${items.length === 1 ? "s" : ""} attention. Pi Dream never removes ambiguous work automatically.`, [...labels, "Close"]);
+    const entries = recoveryEntries(items);
+    const selected = await ctx.ui.select(`Recovery check\n\n${items.length} item${items.length === 1 ? "" : "s"} need${items.length === 1 ? "s" : ""} attention. Pi Dream never removes ambiguous work automatically.`, [...entries.map((entry) => entry.label), "Close"]);
     if (!selected || selected === "Close") return;
-    const item = items[labels.indexOf(selected)];
+    const item = entries.find((entry) => entry.label === selected)?.item;
     if (!item) continue;
     if (item.kind === "interrupted_promotion") {
       const action = await ctx.ui.select(formatRecoveryItem(item), ["Resume remembering", "Back"]);
@@ -106,6 +106,19 @@ function recoveryLabel(item: RecoveryItem): string {
   if (item.kind === "orphan_candidate") return "Candidate memory needs review";
   if (item.kind === "orphan_workspace_store") return "Shared memory needs review";
   return "Memory operation lock needs review";
+}
+
+function recoveryEntries(items: RecoveryItem[]): Array<{ label: string; item: RecoveryItem }> {
+  const labels = items.map(recoveryLabel);
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  const occurrences = new Map<string, number>();
+  return items.map((item, index) => {
+    const label = labels[index]!;
+    const occurrence = (occurrences.get(label) ?? 0) + 1;
+    occurrences.set(label, occurrence);
+    return { label: counts.get(label) === 1 ? label : `${label} (${occurrence})`, item };
+  });
 }
 
 function supportsMenus(ctx: ExtensionCommandContext): boolean { return ctx.hasUI && ctx.mode !== "rpc"; }

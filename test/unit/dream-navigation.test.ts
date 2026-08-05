@@ -27,10 +27,10 @@ test("leaving View memory returns to the Dream home", async () => {
     attachments: { "session-one": [{ storeId: repository.id }] },
   };
   const runtime = {
-    registry: { read: async () => registry, store: async () => repository },
+    registry: { read: async () => registry, store: async () => repository, active: async () => repository },
     workspaces: { memberships: async () => [], primaryStore: async () => undefined },
     sessions: { eligible: async () => [] },
-    dreams: { list: async () => [] },
+    dreams: { list: async () => [], lastPromotedAt: async () => undefined },
     sessionMemory: { mode: () => "repository_only" },
     stores: { listMemoryDocuments: async () => [] },
   } as unknown as Runtime;
@@ -61,7 +61,7 @@ test("Dream home distinguishes completed sessions from sessions new to remember"
   };
   const registry = { schemaVersion: 1 as const, stores: { [repository.id]: repository }, activeMappings: {}, repositoryAliases: {}, attachments: { "session-one": [{ storeId: repository.id }] } };
   const runtime = {
-    registry: { read: async () => registry, store: async () => repository },
+    registry: { read: async () => registry, store: async () => repository, active: async () => repository },
     workspaces: { memberships: async () => [], primaryStore: async () => undefined },
     sessions: { eligible: async () => [{ id: "session-old", modified: new Date("2026-08-04T00:00:00.000Z") }] },
     dreams: { list: async () => [], lastPromotedAt: async () => new Date("2026-08-05T00:00:00.000Z") },

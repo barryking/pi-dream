@@ -26,8 +26,7 @@ export async function currentRepositoryStore(runtime: Runtime, ctx: ExtensionCom
  * latter so a remembered dream is visible straight away.
  */
 export async function activeStore(runtime: Runtime, store: StoreRecord): Promise<StoreRecord> {
-  const registry = runtime.registry as { active?: (scope: StoreRecord["scope"], scopeId: string) => Promise<StoreRecord | undefined> };
-  return registry.active ? await registry.active(store.scope, store.scopeId) ?? store : store;
+  return await runtime.registry.active(store.scope, store.scopeId) ?? store;
 }
 
 export function parseFlags(words: string[]): Record<string, string> {
