@@ -45,6 +45,22 @@ test("Recovery check distinguishes duplicate item summaries and shows the select
   assert.match(titles[1] ?? "", /dream-second/);
 });
 
+test("Non-interactive recovery gives an exact command to resume remembering", async () => {
+  const handler = registerHandler({
+    recovery: { scan: async () => [{ kind: "interrupted_promotion", dreamId: "dream-resume" }] },
+  } as unknown as Runtime);
+  let message = "";
+  const ctx = {
+    hasUI: false,
+    sessionManager: { getSessionId: () => "session-one" },
+    ui: { notify: async (value: string) => { message = value; } },
+  } as unknown as ExtensionCommandContext;
+
+  await handler("recover", ctx);
+
+  assert.match(message, /\/dream promote dream-resume/);
+});
+
 function registerHandler(runtime: Runtime): (args: string, ctx: ExtensionCommandContext) => Promise<void> {
   let handler: ((args: string, ctx: ExtensionCommandContext) => Promise<void>) | undefined;
   const pi = { registerCommand: (_name: string, command: { handler: typeof handler }) => { handler = command.handler; } } as unknown as ExtensionAPI;

@@ -25,7 +25,7 @@ function formatRecoveryItem(item: RecoveryItem): string {
   if (item.kind === "dirty_attachment") return `Unsaved memory from interrupted session ${item.sessionId}\n${item.worktreePath}\n\nPi Dream preserved it without changing or deleting anything. Inspect it before deciding what to keep.`;
   if (item.kind === "missing_attachment_worktree") return `Missing prior-session attachment ${item.sessionId}\n${item.worktreePath}\n\nNo memory was deleted. Its session record needs technical review before it can be cleaned up.`;
   if (item.kind === "interrupted_dream") return `Dream ${item.dreamId} was interrupted while ${item.state}\n\nIts inputs and candidate memory were preserved. Review or discard it deliberately.`;
-  if (item.kind === "interrupted_promotion") return `Remembering dream ${item.dreamId} was interrupted\n\nYou can safely resume the promotion.`;
+  if (item.kind === "interrupted_promotion") return `Remembering dream ${item.dreamId} was interrupted\n\nRun /dream promote ${item.dreamId} to resume it safely.`;
   if (item.kind === "store_head_mismatch") return `Memory version needs review: ${item.storeId}\nRecorded: ${item.registryHead}\nGit: ${item.gitHead ?? "missing"}\n\nPi Dream preserved both recorded versions and will not choose one automatically.`;
   if (item.kind === "orphan_candidate") return `Candidate memory needs review: ${item.storeId}\nDream: ${item.dreamId}\n\nPi Dream kept it for technical review rather than deleting it.`;
   if (item.kind === "orphan_workspace_store") return `Shared memory needs review: ${item.storeId}\nWorkspace: ${item.workspaceId}\n\nPi Dream kept it for technical review rather than deleting it.`;

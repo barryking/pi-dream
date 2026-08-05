@@ -32,7 +32,7 @@ export async function browseStores(runtime: Runtime, stores: StoreRecord[], titl
     if (selected === NEXT) { page += 1; continue; }
     if (selected === SEARCH) {
       const value = await ctx.ui.input("Search memories", "Search names and descriptions");
-      if (value?.trim()) { query = value.trim(); page = 0; }
+      if (value !== undefined) { query = value.trim(); page = 0; }
       continue;
     }
     const entry = entries.find((item) => item.label === selected);
