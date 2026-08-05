@@ -25,7 +25,7 @@ export interface StartDreamInput {
 
 const transitions: Record<DreamState, DreamState[]> = {
   created: ["queued", "failed"], queued: ["running", "cancelled", "failed"], running: ["verifying", "cancel_requested", "failed"],
-  verifying: ["succeeded", "failed"], succeeded: ["promoted", "discarded"], promoted: [], discarded: [],
+  verifying: ["succeeded", "failed"], succeeded: ["promoting", "discarded"], promoting: ["succeeded", "promoted"], promoted: [], discarded: [],
   cancel_requested: ["cancelled", "failed"], cancelled: [], failed: [],
 };
 
@@ -188,29 +188,68 @@ export class DreamService {
 
   async promote(id: string, allowStale = false): Promise<void> {
     await this.locks.withLock("promotion", async () => {
-      const manifest = await this.status(id);
-      if (manifest.state !== "succeeded") throw new DreamError("Only a verified candidate can be promoted", "INVALID_DREAM_STATE");
-      let previousStoreId = "";
-      await this.registry.update((registry) => {
-        const target = registry.stores[manifest.targetStoreId];
-        const candidate = registry.stores[manifest.candidateStoreId];
-        if (!target || !candidate) throw new DreamError("Store disappeared during promotion", "UNKNOWN_STORE");
-        const key = mappingKey(target.scope, target.scopeId);
-        const activeId = registry.activeMappings[key]?.storeId ?? target.id;
-        const active = registry.stores[activeId];
-        if (!active) throw new DreamError("Active Store disappeared during promotion", "UNKNOWN_STORE");
-        if (!allowStale && active.head !== manifest.targetCommit) throw new DreamError("Candidate is stale; refresh it before promotion", "STALE_CANDIDATE");
-        previousStoreId = active.id;
-        active.state = "inactive";
-        candidate.state = "active";
-        candidate.name = active.name;
-        candidate.description = active.description;
-        candidate.updatedAt = now();
-        registry.activeMappings[key] = { scope: target.scope, scopeId: target.scopeId, storeId: candidate.id, updatedAt: now() };
-      });
+      let manifest = await this.status(id);
+      if (manifest.state !== "succeeded" && manifest.state !== "promoting") throw new DreamError("Only a verified candidate can be promoted", "INVALID_DREAM_STATE");
+      const promotionAllowsStale = manifest.state === "promoting" ? manifest.promotion?.allowStale ?? allowStale : allowStale;
+      if (manifest.state === "succeeded") {
+        const previousStoreId = await this.assertPromotionPrecondition(manifest, promotionAllowsStale);
+        manifest = await this.beginPromotion(manifest, promotionAllowsStale, previousStoreId);
+      }
+      let previousStoreId = manifest.promotion?.previousStoreId ?? "";
+      try {
+        await this.registry.update((registry) => {
+          const target = registry.stores[manifest.targetStoreId];
+          const candidate = registry.stores[manifest.candidateStoreId];
+          if (!target || !candidate) throw new DreamError("Store disappeared during promotion", "UNKNOWN_STORE");
+          const key = mappingKey(target.scope, target.scopeId);
+          const activeId = registry.activeMappings[key]?.storeId ?? target.id;
+          const active = registry.stores[activeId];
+          if (!active) throw new DreamError("Active Store disappeared during promotion", "UNKNOWN_STORE");
+          if (active.id === candidate.id && candidate.state === "active") {
+            previousStoreId ||= manifest.targetStoreId;
+            return;
+          }
+          if (previousStoreId && active.id !== previousStoreId) throw new DreamError("Active Store changed during promotion; retry the promotion", "STALE_CANDIDATE");
+          if (!promotionAllowsStale && active.head !== manifest.targetCommit) throw new DreamError("Candidate is stale; refresh it before promotion", "STALE_CANDIDATE");
+          previousStoreId = active.id;
+          active.state = "inactive";
+          candidate.state = "active";
+          candidate.name = active.name;
+          candidate.description = active.description;
+          candidate.updatedAt = now();
+          registry.activeMappings[key] = { scope: target.scope, scopeId: target.scopeId, storeId: candidate.id, updatedAt: now() };
+        });
+      } catch (error) {
+        if (!await this.isPromotionApplied(manifest)) await this.transition(manifest, "succeeded");
+        throw error;
+      }
       await this.transition(manifest, "promoted");
-      await this.audit.record("dream.promoted", { dreamId: id, previousStoreId, candidateStoreId: manifest.candidateStoreId, allowStale });
+      await this.audit.record("dream.promoted", { dreamId: id, previousStoreId, candidateStoreId: manifest.candidateStoreId, allowStale: promotionAllowsStale });
     });
+  }
+
+  private async assertPromotionPrecondition(manifest: DreamManifest, allowStale: boolean): Promise<string> {
+    const registry = await this.registry.read();
+    const target = registry.stores[manifest.targetStoreId];
+    if (!target) throw new DreamError("Store disappeared during promotion", "UNKNOWN_STORE");
+    const active = registry.stores[registry.activeMappings[mappingKey(target.scope, target.scopeId)]?.storeId ?? target.id];
+    if (!active) throw new DreamError("Active Store disappeared during promotion", "UNKNOWN_STORE");
+    if (!allowStale && active.head !== manifest.targetCommit) throw new DreamError("Candidate is stale; refresh it before promotion", "STALE_CANDIDATE");
+    return active.id;
+  }
+
+  private async beginPromotion(manifest: DreamManifest, allowStale: boolean, previousStoreId: string): Promise<DreamManifest> {
+    if (!transitions[manifest.state].includes("promoting")) throw new DreamError(`Invalid dream transition: ${manifest.state} → promoting`, "INVALID_DREAM_STATE");
+    const next: DreamManifest = { ...manifest, state: "promoting", promotion: { allowStale, startedAt: now(), previousStoreId }, updatedAt: now() };
+    await writeJsonAtomic(this.manifestPath(manifest.id), next);
+    return next;
+  }
+
+  private async isPromotionApplied(manifest: DreamManifest): Promise<boolean> {
+    const registry = await this.registry.read();
+    const target = registry.stores[manifest.targetStoreId];
+    const candidate = registry.stores[manifest.candidateStoreId];
+    return Boolean(target && candidate?.state === "active" && registry.activeMappings[mappingKey(target.scope, target.scopeId)]?.storeId === candidate.id);
   }
 
   async discard(id: string): Promise<void> {

@@ -35,7 +35,7 @@ Inspect the current attachments or all known Stores:
 /memory recover
 ```
 
-`/memory recover` is deliberately read-only. It surfaces preserved unsaved Attachments, interrupted Dreams, missing worktrees, Store-version disagreements, orphaned Candidate or Workspace Stores, and lock files requiring review. It never deletes or resets ambiguous data automatically.
+`/memory recover` is deliberately read-only. It surfaces preserved unsaved Attachments, interrupted Dreams, missing worktrees, Store-version disagreements, orphaned Candidate or Workspace Stores, and lock files requiring review. A later operation automatically reclaims a lock only when its recorded process is gone or its process-start identity no longer matches; ambiguous locks remain untouched. Recovery never deletes or resets ambiguous data automatically.
 
 Do not edit `.pi-dream/`; it contains Store identity, stable Memory IDs, and provenance managed by the extension.
 
@@ -186,7 +186,7 @@ Pi Dream does not configure Git remotes, transmit telemetry, automatically use a
 
 ## Development
 
-To use a local checkout before the npm package is published:
+To develop or test a local checkout:
 
 ```bash
 pi -e /absolute/path/to/pi-dream
@@ -204,6 +204,10 @@ Contributor references:
 
 - [Product and technical specification](https://github.com/barryking/pi-dream/blob/main/docs/specification.md)
 - [Terminology and user-facing language](https://github.com/barryking/pi-dream/blob/main/docs/terminology.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [Code of conduct](CODE_OF_CONDUCT.md)
+- [Changelog](CHANGELOG.md)
 
 ## License
 

@@ -1,5 +1,5 @@
 import { mkdir, rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { DreamError } from "../core/errors.js";
 
@@ -26,24 +26,6 @@ export class GitStoreBackend {
     await mkdir(path, { recursive: true, mode: 0o700 });
     try { await this.run(["--git-dir", path, "rev-parse", "--is-bare-repository"]); }
     catch { await this.run(["init", "--bare", path]); }
-  }
-
-  async createInitialCommit(barePath: string, worktree: string, files: Record<string, string>, message: string): Promise<string> {
-    await rm(worktree, { recursive: true, force: true });
-    await mkdir(worktree, { recursive: true, mode: 0o700 });
-    await this.run(["init"], { cwd: worktree });
-    await this.run(["config", "user.name", "Pi Dream"], { cwd: worktree });
-    await this.run(["config", "user.email", "pi-dream@localhost"], { cwd: worktree });
-    const { writeFile, mkdir: makeDir } = await import("node:fs/promises");
-    for (const [path, content] of Object.entries(files)) {
-      await makeDir(join(worktree, "..", ".unused")).catch(() => undefined);
-      await writeFile(join(worktree, path), content, "utf8");
-    }
-    await this.run(["add", "-A"], { cwd: worktree });
-    await this.run(["commit", "-m", message], { cwd: worktree });
-    const commit = (await this.run(["rev-parse", "HEAD"], { cwd: worktree })).stdout;
-    await this.run(["push", barePath, `HEAD:refs/pi-dream/bootstrap/${basename(worktree)}`], { cwd: worktree });
-    return commit;
   }
 
   async writeRef(barePath: string, ref: string, commit: string, expected?: string): Promise<void> {

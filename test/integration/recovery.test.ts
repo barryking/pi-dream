@@ -31,6 +31,8 @@ test("Recovery classifies interrupted and ambiguous state without deleting it", 
     ];
   });
   const interrupted = await dreams.start({ targetStoreId: target.id, sessionIds: ["session-one"] });
+  const interruptedPromotion = await dreams.start({ targetStoreId: target.id, sessionIds: ["session-two"] });
+  await writeFile(dreams.manifestPath(interruptedPromotion.id), `${JSON.stringify({ ...interruptedPromotion, state: "promoting" }, null, 2)}\n`);
   const orphan = await stores.createStore({ name: "Orphan", description: "Orphan candidate", scope: target.scope, scopeId: target.scopeId, parentStoreId: target.id, originatingDreamId: "dream_missing", from: target });
   const orphanWorkspace = await stores.createStore({ name: "Orphan Workspace", description: "Orphan workspace", scope: "workspace", scopeId: "workspace_missing" });
   await mkdir(join(root, "locks"), { recursive: true });
@@ -43,6 +45,7 @@ test("Recovery classifies interrupted and ambiguous state without deleting it", 
   assert.ok(items.some((item) => item.kind === "dirty_attachment" && item.worktreePath === dirtyPath));
   assert.ok(items.some((item) => item.kind === "missing_attachment_worktree" && item.worktreePath === missingPath));
   assert.ok(items.some((item) => item.kind === "interrupted_dream" && item.dreamId === interrupted.id));
+  assert.ok(items.some((item) => item.kind === "interrupted_promotion" && item.dreamId === interruptedPromotion.id));
   assert.ok(items.some((item) => item.kind === "orphan_candidate" && item.storeId === orphan.id));
   assert.ok(items.some((item) => item.kind === "orphan_workspace_store" && item.storeId === orphanWorkspace.id));
   assert.ok(items.some((item) => item.kind === "lock_present" && item.path === lockPath));

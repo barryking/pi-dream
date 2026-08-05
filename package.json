@@ -1,6 +1,6 @@
 {
   "name": "pi-dream",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Durable, reviewable memory stores and asynchronous dreams for Pi.",
   "author": "Barry King",
   "type": "module",
@@ -19,7 +19,10 @@
     "extensions": ["./index.ts"]
   },
   "scripts": {
-    "test": "tsx --test test/**/*.test.ts",
+    "test": "node test/run-tests.mjs",
+    "test:unit": "node test/run-tests.mjs unit",
+    "test:integration": "node test/run-tests.mjs integration",
+    "test:e2e": "node test/run-tests.mjs e2e",
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm test"
   },
