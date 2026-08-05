@@ -36,14 +36,20 @@ export class VerificationService {
       findings.push({ severity: "error", code: "STRUCTURAL_INVALID", message });
     }
     const provenance = (await this.readProvenance(worktree)).split("\n").filter(Boolean).flatMap((line) => {
-      try { return [JSON.parse(line) as ProvenanceRecord]; }
+      try {
+        const parsed = JSON.parse(line) as unknown;
+        return isProvenanceRecord(parsed) ? [parsed] : [];
+      }
       catch { return []; }
     });
     for (const path of changedPaths) {
       const records = provenance.filter((record) => record.path === path && record.dreamId === manifest.id);
       const declared = records.filter((record) => Array.isArray(record.sources) && record.sources.length);
       if (!declared.length) {
-        findings.push({ severity: "error", code: "MISSING_PROVENANCE", message: `Changed memory has no evidence recorded by this dream: ${path}`, path });
+        const invalid = records.some((record) => Object.hasOwn(record, "sources"));
+        findings.push(invalid
+          ? { severity: "error", code: "INVALID_PROVENANCE", message: `Changed memory refers to evidence that was not supplied to this dream: ${path}`, path }
+          : { severity: "error", code: "MISSING_PROVENANCE", message: `Changed memory has no evidence recorded by this dream: ${path}`, path });
         continue;
       }
       const results = await Promise.all(declared.map(async (record) => {
@@ -85,4 +91,8 @@ export class VerificationService {
       return false;
     }
   }
+}
+
+function isProvenanceRecord(value: unknown): value is ProvenanceRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

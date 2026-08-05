@@ -15,6 +15,7 @@ import { VerificationService } from "./verification-service.js";
 import { AuditService } from "./audit-service.js";
 import type { DreamExecutor, DreamWorker } from "../worker/pi-dream-worker.js";
 import { completedDreamName, provisionalDreamName } from "./dream-naming.js";
+import { normalizeDreamProvenance } from "../provenance/normalizer.js";
 
 interface StoreEvidenceIndex {
   schemaVersion: 1;
@@ -123,6 +124,12 @@ export class DreamService {
     try {
       await this.stores.materialize(candidate, candidatePath);
       await executor.execute({ candidatePath, runPath: this.runPath(id), manifest });
+      const evidenceIndex = await readJson<StoreEvidenceIndex>(join(this.runPath(id), "evidence-index.json"));
+      const normalizedProvenance = await normalizeDreamProvenance(
+        candidatePath,
+        manifest,
+        evidenceIndex.stores.flatMap((store) => store.documents.map((document) => document.source)),
+      );
       await this.stores.prepareDreamMetadata(candidatePath, id);
       const partialCommit = await this.git.commitAll(candidatePath, `dream: candidate output ${id}`, { "Pi-Dream-Dream": id, "Pi-Dream-Store": candidate.id });
       if (partialCommit) {
@@ -142,10 +149,11 @@ export class DreamService {
       const nameStatus = await this.git.run(["diff", "--name-status", target.head, "--", ".", ":(exclude).pi-dream/**"], { cwd: candidatePath });
       const deletedDocuments = nameStatus.stdout.split("\n").filter((line) => line.startsWith("D\t")).length;
       const baseDocuments = await this.git.run(["--git-dir", this.stores.lineagePath(target.lineageId), "ls-tree", "-r", "--name-only", target.head]).then((result) => result.stdout.split("\n").filter((path) => path && !path.startsWith(".pi-dream/")).length);
-      const report = await this.verifier.verify(candidatePath, changedPaths, baseDocuments, deletedDocuments, manifest, [
+      const verified = await this.verifier.verify(candidatePath, changedPaths, baseDocuments, deletedDocuments, manifest, [
         { store: target, commit: manifest.targetCommit },
         ...sourceStores.map(({ source, record }) => ({ store: record, commit: source.commit })),
       ]);
+      const report = { ...verified, findings: [...normalizedProvenance.findings, ...verified.findings] };
       await writeJsonAtomic(join(this.runPath(id), "verification.json"), report);
       await writeFile(join(this.runPath(id), "diff.patch"), await this.git.diff(this.stores.lineagePath(candidate.lineageId), target.head, candidateHead), { encoding: "utf8", mode: 0o600 });
       if (await this.verifier.hasErrors(report)) throw new DreamError("Candidate did not pass verification", "VERIFICATION_FAILED");

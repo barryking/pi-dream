@@ -107,6 +107,34 @@ test("verification rejects fabricated provenance sources", async (t) => {
   assert.ok((await value.dreams.report(manifest.id)).findings.some((finding) => finding.code === "INVALID_PROVENANCE"));
 });
 
+test("unsupported provenance is removed when exact supplied evidence remains", async (t) => {
+  const value = await fixture();
+  t.after(() => rm(value.root, { recursive: true, force: true }));
+  const started = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const manifest = await value.dreams.setSessionEvidence(started.id, [{
+    id: "session-one",
+    sourcePath: join(value.root, "session-one.jsonl"),
+    preparedPath: join(value.dreams.runPath(started.id), "transcripts", "session-one.md"),
+    sha256: "fixture",
+    entryIds: ["entry-one"],
+  }]);
+  const result = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => {
+    await writeFile(join(candidatePath, "supported.md"), "A claim grounded in supplied evidence.\n");
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({
+      path: "supported.md",
+      sources: ["session://session-one/entry-one", "session://session-one"],
+      dreamId: manifest.id,
+    })}\n`);
+  } });
+
+  assert.equal(result.state, "succeeded");
+  const report = await value.dreams.report(manifest.id);
+  assert.ok(report.findings.some((finding) => finding.code === "PROVENANCE_NORMALIZED" && finding.severity === "warning"));
+  const provenance = await value.dreams.provenance(manifest.id, "supported.md");
+  assert.match(provenance, /session:\/\/session-one\/entry-one/);
+  assert.doesNotMatch(provenance, /"session:\/\/session-one"/);
+});
+
 test("verification rejects fabricated paths in pinned Store provenance", async (t) => {
   const value = await fixture();
   t.after(() => rm(value.root, { recursive: true, force: true }));
