@@ -6,6 +6,20 @@ Notable user-facing changes are recorded here. Pi Dream follows [Semantic Versio
 
 Nothing yet.
 
+## 0.2.0 - 2026-08-05
+
+### Added
+
+- A browsable `/memory` home, plus a searchable, paged advanced memory inventory.
+- An immediate **View remembered memory** action after a dream is remembered.
+- A guided Recovery check that can safely resume an interrupted memory promotion.
+
+### Changed
+
+- Dream home distinguishes completed sessions from sessions that are new to remember.
+- Remembered dreams now clearly explain that they take effect in the next Pi session, preserving the current session's context.
+- Dream home uses **Close** rather than the ambiguous **Later** action.
+
 ## 0.1.2 - 2026-08-05
 
 ### Added

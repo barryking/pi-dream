@@ -27,15 +27,30 @@ Choose **View memory** from `/dream` to browse documents by folder and heading, 
 
 Connected repositories use both their repository memory and Primary shared memory by default. Choose **Memory for this session** from `/dream` to switch between **Repository + shared memory** and **Repository memory only**. This changes only subsequent prompts in the current session; it does not disconnect the repository, and information Pi already read remains in the conversation. New sessions return to the repository-and-shared default.
 
-Inspect the current attachments or all known Stores:
+### When remembered dreams take effect
+
+Choosing **Remember this** makes the reviewed dream the memory for your **next** Pi session. It does not change the memory attached to the conversation you are already having.
+
+This is intentional: changing memory partway through a conversation could make Pi's context inconsistent with what it has already read and discussed. You can choose **View remembered memory** immediately after remembering a dream to check it. Start `/new` when you are ready for Pi to use that new memory in conversation.
+
+Open and search the memory available here:
+
+```text
+/memory
+```
+
+`/memory status` explains what this conversation started with and whether a newer remembered memory will be used next time. The technical inventory is separate and bounded:
 
 ```text
 /memory status
 /memory stores
+/memory stores --all
 /memory recover
 ```
 
-`/memory recover` is deliberately read-only. It surfaces preserved unsaved Attachments, interrupted Dreams, missing worktrees, Store-version disagreements, orphaned Candidate or Workspace Stores, and lock files requiring review. A later operation automatically reclaims a lock only when its recorded process is gone or its process-start identity no longer matches; ambiguous locks remain untouched. Recovery never deletes or resets ambiguous data automatically.
+`/memory stores` shows only the repository and shared memories available here. `/memory stores --all` is an advanced, searchable, paged inventory of every known memory. It is useful for support and deliberate cross-repository administration, not everyday browsing.
+
+`/memory recover` runs a **Recovery check**. It surfaces preserved unsaved Attachments, interrupted Dreams, missing worktrees, Store-version disagreements, orphaned Candidate or Workspace Stores, and lock files requiring review. It can safely resume an interrupted **Remember this** operation. Other ambiguous situations are described for review rather than changed automatically. Recovery never deletes, resets, or guesses which memory version to keep.
 
 Do not edit `.pi-dream/`; it contains Store identity, stable Memory IDs, and provenance managed by the extension.
 
@@ -47,7 +62,7 @@ Open the guided Dream home:
 /dream
 ```
 
-It shows the current memory, shared-memory connection, memory available to this session, eligible completed sessions, and dreams awaiting review. **Shared memory — Not connected** means this repository remembers independently. Choosing **Begin a dream**:
+It shows the current memory, shared-memory connection, memory available to this session, completed sessions, the number that are new to remember, and dreams awaiting review. **Shared memory — Not connected** means this repository remembers independently. Choosing **Begin a dream**:
 
 - asks whether the dream should update the current repository memory or a connected shared memory;
 - selects completed sessions since prior work, newest first, up to 100;
@@ -104,9 +119,9 @@ Review a dream before deciding what future sessions should remember:
 
 The guided home and `/dream list` show dreams for the current repository and its connected shared memories. They do not mix in dreams from unrelated repositories. Use `/dream list --all` only when you deliberately want the cross-repository history; an explicit dream ID can still open any known dream.
 
-The guided review begins with what the dream kept. Choose **Review memory** to read the proposed Markdown documents, **Remember this** to make it active for future sessions, or **Technical details** to inspect Store IDs, commits, the raw Git diff, provenance, and verification data.
+The guided review begins with what the dream kept. Choose **Review memory** to read the proposed Markdown documents, **Remember this** to make it active for your next session, or **Technical details** to inspect Store IDs, commits, the raw Git diff, provenance, and verification data.
 
-Using the new memory changes the Active mapping for future sessions only. Existing sessions stay attached to their original Store, and the previous memory remains available.
+After **Remember this**, choose **View remembered memory** to inspect the new memory immediately. It will be attached automatically when you start the next Pi session. The existing conversation deliberately stays attached to the memory it started with, so Pi's context cannot change partway through a discussion. The previous memory remains available.
 
 ## Sharing memory across repositories
 

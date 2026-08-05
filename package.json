@@ -1,6 +1,6 @@
 {
   "name": "pi-dream",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Durable, reviewable memory stores and asynchronous dreams for Pi.",
   "author": "Barry King",
   "type": "module",

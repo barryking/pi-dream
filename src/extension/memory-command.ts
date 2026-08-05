@@ -1,47 +1,117 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { Runtime } from "./runtime.js";
-import { notify } from "./ui.js";
+import type { StoreRecord } from "../domain/store.js";
+import { currentRepositoryStore, notify } from "./ui.js";
 import type { RecoveryItem } from "../services/recovery-service.js";
+import { browseAvailableMemory } from "./memory-browser.js";
+import { browseStores } from "./store-browser.js";
 
 export function registerMemoryCommand(pi: ExtensionAPI, runtime: Runtime): void {
   pi.registerCommand("memory", {
-    description: "Inspect Pi Dream memory stores",
+    description: "Open Pi Dream memory or check interrupted work",
     handler: async (args, ctx) => {
-      const [command = "status", ...rest] = args.trim().split(/\s+/).filter(Boolean);
+      const [command, ...rest] = args.trim().split(/\s+/).filter(Boolean);
+      if (!command) return openMemory(runtime, ctx);
       if (command === "status") return memoryStatus(runtime, ctx);
-      if (command === "stores") {
-        const registry = await runtime.registry.read();
-        return notify(ctx, Object.values(registry.stores).map((store) => `${store.id}  ${store.scope}  ${store.state}  ${store.name}`).join("\n") || "No Pi Dream stores.");
-      }
+      if (command === "stores") return listStores(runtime, rest, ctx);
       if (command === "diff" && rest[0]) return notify(ctx, await diffStore(runtime, rest[0], rest[1]));
-      if (command === "recover") {
-        const items = await runtime.recovery.scan(ctx.sessionManager.getSessionId());
-        return notify(ctx, items.length ? items.map(formatRecoveryItem).join("\n\n") : "No recovery items.");
-      }
-      notify(ctx, "Usage: /memory [status|stores|diff <store-id> [from..to]|recover]");
+      if (command === "recover" || command === "recovery") return recoveryCheck(runtime, ctx);
+      notify(ctx, "Usage: /memory [status|stores [--all]|diff <store-id> [from..to]|recover]");
     },
   });
 }
 
 function formatRecoveryItem(item: RecoveryItem): string {
-  if (item.kind === "dirty_attachment") return `Unsaved memory from interrupted session ${item.sessionId}\n${item.worktreePath}`;
-  if (item.kind === "missing_attachment_worktree") return `Missing memory attachment from session ${item.sessionId}\n${item.worktreePath}`;
-  if (item.kind === "interrupted_dream") return `Interrupted Dream ${item.dreamId} · ${item.state}`;
-  if (item.kind === "interrupted_promotion") return `Promotion needs completion for Dream ${item.dreamId}\nRun /dream promote ${item.dreamId} to resume it safely.`;
-  if (item.kind === "store_head_mismatch") return `Store version mismatch ${item.storeId}\nRegistry: ${item.registryHead}\nGit: ${item.gitHead ?? "missing"}`;
-  if (item.kind === "orphan_candidate") return `Candidate Store without a Dream record\n${item.storeId} · ${item.dreamId}`;
-  if (item.kind === "orphan_workspace_store") return `Workspace Store without a Workspace manifest\n${item.storeId} · ${item.workspaceId}`;
-  return `Lock requires review\n${item.path}\n${item.owner}`;
+  if (item.kind === "dirty_attachment") return "Unsaved memory from an interrupted session\nPi Dream preserved it without changing or deleting anything. Inspect it before deciding what to keep.";
+  if (item.kind === "missing_attachment_worktree") return "A prior session's memory attachment is missing\nNo memory was deleted. Its session record needs technical review before it can be cleaned up.";
+  if (item.kind === "interrupted_dream") return `A dream was interrupted while ${item.state}\nIts inputs and candidate memory were preserved. Review or discard it deliberately.`;
+  if (item.kind === "interrupted_promotion") return "Remembering a dream was interrupted\nYou can safely resume the promotion.";
+  if (item.kind === "store_head_mismatch") return "A memory version needs technical review\nPi Dream preserved both recorded versions and will not choose one automatically.";
+  if (item.kind === "orphan_candidate") return "A remembered-memory candidate has no matching dream record\nPi Dream kept it for technical review rather than deleting it.";
+  if (item.kind === "orphan_workspace_store") return "A shared memory has no matching connection record\nPi Dream kept it for technical review rather than deleting it.";
+  return "A memory operation lock needs technical review\nPi Dream leaves ambiguous locks untouched to avoid losing work.";
 }
 
 async function memoryStatus(runtime: Runtime, ctx: ExtensionCommandContext): Promise<void> {
   const registry = await runtime.registry.read();
   const attachments = registry.attachments[ctx.sessionManager.getSessionId()] ?? [];
   if (!attachments.length) return notify(ctx, "No Pi Dream Store is attached to this session.");
-  notify(ctx, attachments.map((attachment) => {
-    const store = registry.stores[attachment.storeId];
-    return store ? `${store.name} · ${store.scope} · ${attachment.access} · ${store.head.slice(0, 7)}\n${attachment.worktreePath}` : attachment.storeId;
-  }).join("\n\n"));
+  const attached = attachments.map((attachment) => registry.stores[attachment.storeId]).filter((store): store is StoreRecord => Boolean(store));
+  const repository = attached.find((store) => store.scope === "repository");
+  const active = repository ? await currentRepositoryStore(runtime, ctx) : undefined;
+  const changed = active && repository && active.id !== repository.id;
+  const attachmentSummary = supportsMenus(ctx)
+    ? attached.map((store) => store.name).join(" and ")
+    : attachments.map((attachment) => `${registry.stores[attachment.storeId]?.name ?? attachment.storeId} (${attachment.access})`).join(" and ");
+  const summary = `Memory for this session\n\nThis conversation started with ${attachmentSummary}.\n\n${changed
+    ? `${active.name} is the latest remembered memory. It will be used automatically when you start your next Pi session. This conversation keeps its original memory snapshot, so Pi's context does not change partway through.`
+    : "Dreams you remember are used automatically when you start your next Pi session. This conversation keeps its original memory snapshot, so Pi's context does not change partway through."}`;
+  if (!supportsMenus(ctx)) return notify(ctx, summary);
+  const selected = await ctx.ui.select(summary, ["View memory", "Close"]);
+  if (selected === "View memory" && active) await browseAvailableMemory(runtime, active, ctx);
+}
+
+async function openMemory(runtime: Runtime, ctx: ExtensionCommandContext): Promise<void> {
+  const repository = await currentRepositoryStore(runtime, ctx);
+  if (!repository) return notify(ctx, "No repository memory is available in this session. Start Pi from a Git repository, then try /memory again.");
+  await browseAvailableMemory(runtime, repository, supportsMenus(ctx) ? ctx : withoutMenus(ctx));
+}
+
+async function listStores(runtime: Runtime, args: string[], ctx: ExtensionCommandContext): Promise<void> {
+  const registry = await runtime.registry.read();
+  const includeAll = args.includes("--all");
+  const repository = await currentRepositoryStore(runtime, ctx);
+  const shared = repository ? await runtime.workspaces.primaryStore(repository) : undefined;
+  const stores = includeAll
+    ? Object.values(registry.stores)
+    : [repository, shared].filter((store): store is StoreRecord => Boolean(store));
+  if (!stores.length) return notify(ctx, "No Pi Dream memories are available here yet.");
+  if (!supportsMenus(ctx)) return notify(ctx, `${includeAll ? "All known memories" : "Memories available here"}\n\n${stores.slice(0, 10).map((store) => `${store.name} · ${store.scope}${store.state === "active" ? "" : ` · ${store.state}`}`).join("\n")}${stores.length > 10 ? "\n\nUse Pi's interactive UI to search the remaining memories." : ""}`);
+  await browseStores(runtime, stores, includeAll ? "All known memories" : "Memories available here", ctx);
+}
+
+async function recoveryCheck(runtime: Runtime, ctx: ExtensionCommandContext): Promise<void> {
+  const items = await runtime.recovery.scan(ctx.sessionManager.getSessionId());
+  if (!items.length) {
+    const message = "Recovery check\n\nEverything looks safe. Pi Dream found no interrupted or inconsistent memory work.";
+    if (supportsMenus(ctx)) { await ctx.ui.select(message, ["Close"]); return; }
+    return notify(ctx, message);
+  }
+  if (!supportsMenus(ctx)) return notify(ctx, `Recovery check\n\n${items.map(formatRecoveryItem).join("\n\n")}`);
+  while (true) {
+    const labels = items.map(recoveryLabel);
+    const selected = await ctx.ui.select(`Recovery check\n\n${items.length} item${items.length === 1 ? "" : "s"} need${items.length === 1 ? "s" : ""} attention. Pi Dream never removes ambiguous work automatically.`, [...labels, "Close"]);
+    if (!selected || selected === "Close") return;
+    const item = items[labels.indexOf(selected)];
+    if (!item) continue;
+    if (item.kind === "interrupted_promotion") {
+      const action = await ctx.ui.select(formatRecoveryItem(item), ["Resume remembering", "Back"]);
+      if (action === "Resume remembering") {
+        await runtime.dreams.promote(item.dreamId);
+        await ctx.ui.select("Remembering resumed safely. Start a new Pi session to use the remembered memory.", ["Close"]);
+        return;
+      }
+      continue;
+    }
+    await ctx.ui.select(formatRecoveryItem(item), ["Close"]);
+  }
+}
+
+function recoveryLabel(item: RecoveryItem): string {
+  if (item.kind === "dirty_attachment") return "Unsaved memory from an interrupted session";
+  if (item.kind === "missing_attachment_worktree") return "Missing prior-session attachment";
+  if (item.kind === "interrupted_dream") return "Interrupted dream";
+  if (item.kind === "interrupted_promotion") return "Remembering a dream was interrupted";
+  if (item.kind === "store_head_mismatch") return "Memory version needs review";
+  if (item.kind === "orphan_candidate") return "Candidate memory needs review";
+  if (item.kind === "orphan_workspace_store") return "Shared memory needs review";
+  return "Memory operation lock needs review";
+}
+
+function supportsMenus(ctx: ExtensionCommandContext): boolean { return ctx.hasUI && ctx.mode !== "rpc"; }
+
+function withoutMenus(ctx: ExtensionCommandContext): ExtensionCommandContext {
+  return { ...ctx, hasUI: false } as ExtensionCommandContext;
 }
 
 async function diffStore(runtime: Runtime, storeId: string, range?: string): Promise<string> {

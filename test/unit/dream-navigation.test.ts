@@ -52,3 +52,37 @@ test("leaving View memory returns to the Dream home", async () => {
 
   assert.equal(titles.filter((title) => title.startsWith("☾ Pi Dream — Agent Bench")).length, 2);
 });
+
+test("Dream home distinguishes completed sessions from sessions new to remember", async () => {
+  const repository: StoreRecord = {
+    id: "store_repository", name: "Agent Bench", description: "Agent Bench memory", scope: "repository", scopeId: "repo_agent_bench",
+    lineageId: "lineage_agent_bench", ref: "refs/pi-dream/store_repository", head: "abc123", state: "active",
+    createdAt: "2026-08-04T00:00:00.000Z", updatedAt: "2026-08-04T00:00:00.000Z",
+  };
+  const registry = { schemaVersion: 1 as const, stores: { [repository.id]: repository }, activeMappings: {}, repositoryAliases: {}, attachments: { "session-one": [{ storeId: repository.id }] } };
+  const runtime = {
+    registry: { read: async () => registry, store: async () => repository },
+    workspaces: { memberships: async () => [], primaryStore: async () => undefined },
+    sessions: { eligible: async () => [{ id: "session-old", modified: new Date("2026-08-04T00:00:00.000Z") }] },
+    dreams: { list: async () => [], lastPromotedAt: async () => new Date("2026-08-05T00:00:00.000Z") },
+    sessionMemory: { mode: () => "repository_only" },
+  } as unknown as Runtime;
+  let handler: ((args: string, ctx: ExtensionCommandContext) => Promise<void>) | undefined;
+  const pi = { registerCommand: (_name: string, command: { handler: typeof handler }) => { handler = command.handler; } } as unknown as ExtensionAPI;
+  registerDreamCommand(pi, runtime);
+  let title = "";
+  let options: string[] = [];
+  const ctx = {
+    hasUI: true,
+    cwd: "/repository",
+    sessionManager: { getSessionId: () => "session-one" },
+    ui: { select: async (nextTitle: string, nextOptions: string[]) => { title = nextTitle; options = nextOptions; return "Close"; } },
+  } as unknown as ExtensionCommandContext;
+
+  await handler?.("", ctx);
+
+  assert.match(title, /1 completed · none new to remember/);
+  assert.doesNotMatch(title, /eligible/);
+  assert.ok(options.includes("Close"));
+  assert.ok(!options.includes("Later"));
+});
