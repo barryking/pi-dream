@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { DreamError } from "../core/errors.js";
 
 const executeFile = promisify(execFile);
-const currentProcessStartIdentity = processStartIdentity(process.pid);
+let currentProcessStartIdentity: Promise<string | undefined> | undefined;
 
 interface LockOwner {
   pid: number;
@@ -29,7 +29,7 @@ export class LockService {
     while (true) {
       try {
         const handle = await open(path, "wx", 0o600);
-        const processStartedAt = await currentProcessStartIdentity;
+        const processStartedAt = await ownProcessStartIdentity();
         const owner: LockOwner = { pid: process.pid, acquiredAt: new Date().toISOString(), ...(processStartedAt ? { processStartedAt } : {}) };
         try { await handle.writeFile(JSON.stringify(owner)); }
         catch (error) { await handle.close(); await rm(path, { force: true }); throw error; }
@@ -45,6 +45,10 @@ export class LockService {
       }
     }
   }
+}
+
+function ownProcessStartIdentity(): Promise<string | undefined> {
+  return currentProcessStartIdentity ??= processStartIdentity(process.pid);
 }
 
 async function reclaimStaleLock(path: string): Promise<boolean> {
