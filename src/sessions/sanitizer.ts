@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { sessionSourceReference, sourceMarker } from "../provenance/source-reference.js";
 
 const REDACTIONS = [
   /((?:api[_-]?key|secret|token|password)\s*[:=]\s*)[^\s"']{8,}/gi,
@@ -12,9 +13,14 @@ export interface PreparedTranscript {
   entryIds: string[];
 }
 
-export async function prepareTranscript(path: string, maxBytes = 512_000): Promise<PreparedTranscript> {
+export async function prepareTranscript(path: string, sessionId: string, maxBytes = 512_000): Promise<PreparedTranscript> {
   const source = await readFile(path, "utf8");
-  const output: string[] = ["# Pi session evidence", ""];
+  const output: string[] = [
+    "# Pi session evidence",
+    "",
+    "Each entry includes an exact provenance source. Copy that source unchanged when citing this evidence.",
+    "",
+  ];
   const entryIds: string[] = [];
   let used = 0;
   for (const line of source.split("\n")) {
@@ -22,13 +28,15 @@ export async function prepareTranscript(path: string, maxBytes = 512_000): Promi
     let entry: Record<string, unknown>;
     try { entry = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
     if (entry.type !== "message" && entry.type !== "compaction" && entry.type !== "branch_summary") continue;
-    if (typeof entry.id === "string") entryIds.push(entry.id);
+    if (typeof entry.id !== "string") continue;
     const rendered = renderEntry(entry);
     if (!rendered) continue;
-    const redacted = redact(rendered).slice(0, 32_000);
-    if (used + Buffer.byteLength(redacted) > maxBytes) break;
+    const redacted = redact(`${sourceMarker(sessionSourceReference(sessionId, entry.id))}\n${rendered}`).slice(0, 32_000);
+    const bytes = Buffer.byteLength(redacted);
+    if (used + bytes > maxBytes) break;
     output.push(redacted, "");
-    used += Buffer.byteLength(redacted);
+    entryIds.push(entry.id);
+    used += bytes;
   }
   const content = `${output.join("\n").trim()}\n`;
   return { content, sha256: createHash("sha256").update(source).digest("hex"), entryIds };

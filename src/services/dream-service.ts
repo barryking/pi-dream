@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { createId, now } from "../core/ids.js";
 import { DreamError } from "../core/errors.js";
 import { assertSafeRelativePath } from "../security/paths.js";
+import { memorySourceReference } from "../provenance/source-reference.js";
 import type { DreamChange, DreamManifest, DreamSessionEvidence, DreamState, VerificationReport } from "../domain/dream.js";
 import { mappingKey, type StoreRecord } from "../domain/store.js";
 import { GitStoreBackend } from "../git/backend.js";
@@ -14,6 +15,16 @@ import { VerificationService } from "./verification-service.js";
 import { AuditService } from "./audit-service.js";
 import type { DreamExecutor, DreamWorker } from "../worker/pi-dream-worker.js";
 import { completedDreamName, provisionalDreamName } from "./dream-naming.js";
+
+interface StoreEvidenceIndex {
+  schemaVersion: 1;
+  stores: Array<{
+    storeId: string;
+    commit: string;
+    root: string;
+    documents: Array<{ path: string; source: string }>;
+  }>;
+}
 
 export interface StartDreamInput {
   targetStoreId: string;
@@ -62,7 +73,27 @@ export class DreamService {
       ...(input.instructions ? { instructions: input.instructions } : {}), ...(input.model ? { model: input.model } : {}), createdAt: now(), updatedAt: now(),
     };
     await mkdir(this.runPath(id), { recursive: true, mode: 0o700 });
-    for (const source of sources) await this.stores.exportSnapshot(source, source.head, join(this.runPath(id), "sources", source.id));
+    const targetPaths = await this.stores.listMemoryDocumentsAt(target, target.head);
+    const evidenceIndex: StoreEvidenceIndex = {
+      schemaVersion: 1,
+      stores: [{
+        storeId: target.id,
+        commit: target.head,
+        root: ".",
+        documents: targetPaths.map((path) => ({ path, source: memorySourceReference(target.id, path, target.head) })),
+      }],
+    };
+    for (const source of sources) {
+      const root = `sources/${source.id}`;
+      const paths = await this.stores.exportSnapshot(source, source.head, join(this.runPath(id), "sources", source.id));
+      evidenceIndex.stores.push({
+        storeId: source.id,
+        commit: source.head,
+        root,
+        documents: paths.map((path) => ({ path, source: memorySourceReference(source.id, path, source.head) })),
+      });
+    }
+    await writeJsonAtomic(join(this.runPath(id), "evidence-index.json"), evidenceIndex);
     await writeJsonAtomic(this.manifestPath(id), manifest);
     await writeJsonAtomic(join(this.runPath(id), "input-manifest.json"), manifest);
     await this.audit.record("dream.created", { dreamId: id, targetStoreId: target.id, candidateStoreId: candidate.id, targetCommit: target.head });
@@ -127,9 +158,18 @@ export class DreamService {
       return manifest;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      const failure = {
+        code: error instanceof DreamError ? error.code : "UNEXPECTED_FAILURE",
+        message: error instanceof DreamError ? error.message : "The dream stopped unexpectedly.",
+        occurredAt: now(),
+      };
       await appendFile(join(this.runPath(id), "error.log"), `${message}\n`, { encoding: "utf8", mode: 0o600 });
       const current = await this.status(id);
-      manifest = current.state === "cancel_requested" ? await this.transition(current, "cancelled") : current.state === "failed" ? current : await this.transition(current, "failed");
+      manifest = current.state === "cancel_requested"
+        ? await this.transition(current, "cancelled")
+        : current.state === "failed"
+          ? current
+          : await this.transition({ ...current, failure }, "failed");
       await this.audit.record(manifest.state === "cancelled" ? "dream.cancelled" : "dream.failed", { dreamId: id, error: message });
       return manifest;
     } finally {

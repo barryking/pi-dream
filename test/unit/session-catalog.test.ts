@@ -25,4 +25,8 @@ test("completed sessions are discovered, selected, sanitized, and pinned", async
   assert.match(transcript, /idempotency keys/);
   assert.doesNotMatch(transcript, /abcdefghijklmnop/);
   assert.match(transcript, /\[REDACTED\]/);
+  assert.ok(evidence[0]!.entryIds.length >= 2);
+  for (const entryId of evidence[0]!.entryIds) {
+    assert.match(transcript, new RegExp(`pi-dream-source: session://${manager.getSessionId()}/${entryId}`));
+  }
 });

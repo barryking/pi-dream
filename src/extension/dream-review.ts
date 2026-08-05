@@ -14,6 +14,10 @@ export function changeLabel(change: DreamChange): string {
 
 export function dreamName(manifest: DreamManifest): string { return manifest.displayName ?? "An unnamed dream"; }
 
+export function dreamFailureMessage(): string {
+  return "☾ We awoke abruptly from the dream, unable to remember it. Try /dream again.";
+}
+
 export function reviewSummary(displayName: string, memoryName: string, changes: DreamChange[], report: VerificationReport): string {
   const counts = new Map<DreamChange["kind"], number>();
   for (const change of changes) counts.set(change.kind, (counts.get(change.kind) ?? 0) + 1);

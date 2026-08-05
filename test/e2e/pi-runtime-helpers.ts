@@ -83,16 +83,19 @@ export async function listCompletedSessions(cwd: string, agentRoot: string) {
 export async function createFakeWorker(root: string): Promise<string> {
   const path = join(root, "fake-pi.mjs");
   await writeFile(path, `#!/usr/bin/env node
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const candidate = process.env.PI_DREAM_CANDIDATE;
 const run = process.env.PI_DREAM_RUN;
 if (!candidate || !run) process.exit(2);
-const manifest = JSON.parse(readFileSync(join(run, "job.json"), "utf8"));
-const entry = manifest.sessions?.[0]?.entryIds?.[0];
-const sessionSource = entry ? \`session://\${manifest.sessionIds[0]}/\${entry}\` : \`session://\${manifest.sessionIds[0]}\`;
+const transcriptName = readdirSync(join(run, "transcripts")).find((name) => name.endsWith(".md"));
+if (!transcriptName) process.exit(3);
+const transcript = readFileSync(join(run, "transcripts", transcriptName), "utf8");
+const sessionSource = transcript.match(/pi-dream-source: (session:\\/\\/[^ ]+)/)?.[1];
+const dreamId = process.argv.at(-1)?.match(/Dream (dream_[^:]+):/)?.[1];
+if (!sessionSource || !dreamId) process.exit(4);
 writeFileSync(join(candidate, "deployments.md"), "# Deployment rhythm\\n\\nReleases use blue-green deployment and require healthy checks.\\n");
-writeFileSync(join(candidate, ".pi-dream", "provenance.jsonl"), JSON.stringify({ path: "deployments.md", sources: [sessionSource], dreamId: manifest.id }) + "\\n");
+writeFileSync(join(candidate, ".pi-dream", "provenance.jsonl"), JSON.stringify({ path: "deployments.md", sources: [sessionSource], dreamId }) + "\\n");
 `, { mode: 0o700 });
   await chmod(path, 0o700);
   return path;

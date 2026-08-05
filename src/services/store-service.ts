@@ -97,10 +97,10 @@ export class StoreService {
     return Object.entries(registry.repositoryAliases).filter(([identity, id]) => equivalentIds.has(id) && identity.startsWith("path:")).map(([identity]) => identity.slice(5));
   }
 
-  async exportSnapshot(store: StoreRecord, commit: string, destination: string): Promise<void> {
+  async exportSnapshot(store: StoreRecord, commit: string, destination: string): Promise<string[]> {
     const barePath = this.lineagePath(store.lineageId);
-    const listing = await this.git.run(["--git-dir", barePath, "ls-tree", "-r", "--name-only", commit]);
-    for (const path of listing.stdout.split("\n").filter((value) => value && !value.startsWith(".pi-dream/"))) {
+    const paths = await this.listMemoryDocumentsAt(store, commit);
+    for (const path of paths) {
       assertSafeRelativePath(path);
       const output = await this.git.run(["--git-dir", barePath, "show", `${commit}:${path}`]);
       const filePath = join(destination, path);
@@ -108,11 +108,16 @@ export class StoreService {
       await writeFile(filePath, `${output.stdout}\n`, { encoding: "utf8", mode: 0o400 });
       await chmod(filePath, 0o400);
     }
+    return paths;
+  }
+
+  async listMemoryDocumentsAt(store: StoreRecord, commit: string): Promise<string[]> {
+    const listing = await this.git.run(["--git-dir", this.lineagePath(store.lineageId), "ls-tree", "-r", "--name-only", commit]);
+    return listing.stdout.split("\n").filter((path) => path && !path.startsWith(`${STORE_METADATA_DIRECTORY}/`)).sort();
   }
 
   async listMemoryDocuments(store: StoreRecord): Promise<string[]> {
-    const listing = await this.git.run(["--git-dir", this.lineagePath(store.lineageId), "ls-tree", "-r", "--name-only", store.head]);
-    return listing.stdout.split("\n").filter((path) => path && !path.startsWith(`${STORE_METADATA_DIRECTORY}/`)).sort();
+    return this.listMemoryDocumentsAt(store, store.head);
   }
 
   async readMemoryDocument(store: StoreRecord, path: string): Promise<string> {

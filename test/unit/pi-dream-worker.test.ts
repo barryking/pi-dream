@@ -40,6 +40,9 @@ test("Pi dream worker passes an explicitly selected model without changing proce
   assert.equal(invocation.args[modelIndex + 1], "spark/qwen3.6-35b");
   assert.match(invocation.args.at(-1) ?? "", /Candidate Store at \/candidate/);
   assert.match(invocation.args.at(-1) ?? "", /Dream dream_test/);
+  assert.match(invocation.args.at(-1) ?? "", /Copy source URIs exactly/);
+  assert.match(invocation.args.at(-1) ?? "", /never guess, number, derive, or construct/);
+  assert.match(invocation.args.at(-1) ?? "", /never use job\.json/);
 });
 
 test("Pi dream worker command can be replaced for deterministic end-to-end tests", () => {
