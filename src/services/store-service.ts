@@ -1,25 +1,24 @@
-import { appendFile, chmod, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { basename, join, relative } from "node:path";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { createId, now } from "../core/ids.js";
 import { DreamError } from "../core/errors.js";
 import type { StoreRecord, StoreScope } from "../domain/store.js";
 import { GitStoreBackend } from "../git/backend.js";
 import { RegistryService } from "./registry-service.js";
 import { AuditService } from "./audit-service.js";
-import { assertNoSymlinks, assertSafeRelativePath } from "../security/paths.js";
-import { findSecret } from "../security/secrets.js";
+import { assertSafeRelativePath } from "../security/paths.js";
 import { identifyRepository } from "./repository-identity.js";
-
-const MAX_DOCUMENT_BYTES = 100 * 1024;
-const RESERVED = ".pi-dream";
+import { STORE_METADATA_DIRECTORY, StoreContentService } from "./store-content-service.js";
 
 export class StoreService {
+  private readonly content: StoreContentService;
+
   constructor(
     private readonly root: string,
     private readonly registry: RegistryService,
     private readonly git: GitStoreBackend,
     private readonly audit: AuditService,
-  ) {}
+  ) { this.content = new StoreContentService(git); }
 
   lineagePath(lineageId: string): string { return join(this.root, "repositories", `lineage_${lineageId}.git`); }
   ref(storeId: string): string { return `refs/pi-dream/stores/${storeId}`; }
@@ -42,7 +41,7 @@ export class StoreService {
       await this.git.writeRef(barePath, ref, input.from.head);
       const worktree = join(this.root, "worktrees", "bootstrap", id);
       await this.git.addWorktree(barePath, worktree, input.from.head);
-      await this.writeStoreMetadata(worktree, record, false);
+      await this.content.writeStoreMetadata(worktree, record, false);
       const candidateHead = await this.git.commitAll(worktree, `memory: create candidate ${id}`, { "Pi-Dream-Store": id, "Pi-Dream-Parent": input.from.id });
       if (!candidateHead) throw new DreamError("Candidate metadata commit did not change the store", "CANDIDATE_INIT");
       await this.git.writeRef(barePath, ref, candidateHead, input.from.head);
@@ -50,8 +49,7 @@ export class StoreService {
       await this.git.removeWorktree(barePath, worktree);
     } else {
       const worktree = join(this.root, "worktrees", "bootstrap", id);
-      await mkdir(join(worktree, RESERVED), { recursive: true, mode: 0o700 });
-      await this.writeStoreMetadata(worktree, record);
+      await this.content.writeStoreMetadata(worktree, record);
       await this.git.run(["init"], { cwd: worktree });
       await this.git.run(["config", "user.name", "Pi Dream"], { cwd: worktree });
       await this.git.run(["config", "user.email", "pi-dream@localhost"], { cwd: worktree });
@@ -116,7 +114,7 @@ export class StoreService {
 
   async listMemoryDocuments(store: StoreRecord): Promise<string[]> {
     const listing = await this.git.run(["--git-dir", this.lineagePath(store.lineageId), "ls-tree", "-r", "--name-only", store.head]);
-    return listing.stdout.split("\n").filter((path) => path && !path.startsWith(`${RESERVED}/`)).sort();
+    return listing.stdout.split("\n").filter((path) => path && !path.startsWith(`${STORE_METADATA_DIRECTORY}/`)).sort();
   }
 
   async readMemoryDocument(store: StoreRecord, path: string): Promise<string> {
@@ -140,11 +138,11 @@ export class StoreService {
   async materializedStatus(worktree: string): Promise<string> { return this.git.status(worktree); }
 
   async commitAttachment(store: StoreRecord, worktree: string, sessionId: string, turnIndex: number, model: string, expectedHead = store.head): Promise<string | undefined> {
-    await this.validateWorktree(worktree, store.id);
-    const reservedChanges = await this.git.run(["status", "--porcelain", "--", RESERVED], { cwd: worktree });
+    await this.content.validateWorktree(worktree, store.id);
+    const reservedChanges = await this.git.run(["status", "--porcelain", "--", STORE_METADATA_DIRECTORY], { cwd: worktree });
     if (reservedChanges.stdout) throw new DreamError("Reserved Store metadata was modified by the session", "METADATA_TAMPERED");
     await this.git.run(["add", "-A"], { cwd: worktree });
-    await this.updateMemoryMetadata(worktree, { sessionId, turnIndex });
+    await this.content.prepareAttachmentMetadata(worktree, sessionId, turnIndex);
     const commit = await this.git.commitAll(worktree, `memory: update from session ${sessionId} turn ${turnIndex}`, {
       "Pi-Dream-Session": sessionId, "Pi-Dream-Turn": String(turnIndex), "Pi-Dream-Store": store.id, "Pi-Dream-Model": model,
     });
@@ -160,80 +158,6 @@ export class StoreService {
     return commit;
   }
 
-  async validateWorktree(worktree: string, expectedStoreId?: string): Promise<void> {
-    await assertNoSymlinks(worktree);
-    const metadata = JSON.parse(await readFile(join(worktree, RESERVED, "store.json"), "utf8")) as { schemaVersion?: number; id?: string };
-    if (metadata.schemaVersion !== 1 || !metadata.id || (expectedStoreId && metadata.id !== expectedStoreId)) throw new DreamError("Reserved Store metadata was modified", "METADATA_TAMPERED");
-    const paths = await listFiles(worktree);
-    const documents = paths.filter((path) => !path.startsWith(`${RESERVED}/`));
-    if (documents.length > 2000) throw new DreamError("Store exceeds 2,000 documents", "STORE_LIMIT");
-    for (const path of paths) {
-      assertSafeRelativePath(path);
-      if (path.length > 512) throw new DreamError(`Store path is too long: ${path}`, "PATH_LIMIT");
-      if (path.split("/").length > 16) throw new DreamError(`Store path is too deep: ${path}`, "PATH_DEPTH");
-      const content = await readFile(join(worktree, path));
-      if (content.byteLength > MAX_DOCUMENT_BYTES) throw new DreamError(`Document is too large: ${path}`, "DOCUMENT_LIMIT");
-      const text = content.toString("utf8");
-      if (Buffer.from(text, "utf8").compare(content) !== 0) throw new DreamError(`Document is not UTF-8: ${path}`, "INVALID_ENCODING");
-      const secret = findSecret(text);
-      if (secret) throw new DreamError(`Potential secret found in ${path}`, "SECRET_DETECTED");
-    }
-  }
-
-  async writeStoreMetadata(worktree: string, store: StoreRecord, initialize = true): Promise<void> {
-    await mkdir(join(worktree, RESERVED), { recursive: true, mode: 0o700 });
-    await writeFile(join(worktree, RESERVED, "store.json"), `${JSON.stringify({ schemaVersion: 1, id: store.id, lineageId: store.lineageId, parentStoreId: store.parentStoreId, originatingDreamId: store.originatingDreamId }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-    if (!initialize) return;
-    await writeFile(join(worktree, RESERVED, "memories.json"), "{\n  \"schemaVersion\": 1,\n  \"paths\": {},\n  \"retired\": {}\n}\n", { encoding: "utf8", mode: 0o600 });
-    await writeFile(join(worktree, RESERVED, "provenance.jsonl"), "", { encoding: "utf8", mode: 0o600 });
-  }
-
-  async prepareDreamMetadata(worktree: string, dreamId: string): Promise<void> {
-    await this.git.run(["add", "-A"], { cwd: worktree });
-    await this.updateMemoryMetadata(worktree, { dreamId });
-  }
-
-  private async updateMemoryMetadata(worktree: string, source: { sessionId: string; turnIndex: number } | { dreamId: string }): Promise<void> {
-    const status = await this.git.status(worktree);
-    if (!status) return;
-    const metadataPath = join(worktree, RESERVED, "memories.json");
-    const metadata = JSON.parse(await readFile(metadataPath, "utf8")) as { schemaVersion: 1; paths: Record<string, string>; retired?: Record<string, string> };
-    metadata.retired ??= {};
-    const nameStatus = (await this.git.run(["diff", "--cached", "--name-status", "--find-renames", "HEAD"], { cwd: worktree })).stdout.split("\n").filter(Boolean);
-    for (const line of nameStatus) {
-      const [statusCode, oldPath, newPath] = line.split("\t");
-      if (statusCode?.startsWith("R") && oldPath && newPath && metadata.paths[oldPath]) {
-        metadata.paths[newPath] = metadata.paths[oldPath];
-        delete metadata.paths[oldPath];
-      }
-    }
-    const currentDocuments = (await listFiles(worktree)).filter((path) => path !== ".git" && !path.startsWith(`${RESERVED}/`));
-    const current = new Set(currentDocuments);
-    for (const path of currentDocuments) metadata.paths[path] ??= createId("memory");
-    for (const [path, id] of Object.entries(metadata.paths)) {
-      if (!current.has(path)) { metadata.retired[path] = id; delete metadata.paths[path]; }
-    }
-    await writeFile(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-    const changedPaths = [...new Set(nameStatus.flatMap((line) => {
-      const [statusCode, first, second] = line.split("\t");
-      return statusCode?.startsWith("R") ? [second ?? first] : [first];
-    }))].filter((path): path is string => Boolean(path && path !== ".git" && !path.startsWith(`${RESERVED}/`)));
-    for (const path of changedPaths) {
-      await appendFile(join(worktree, RESERVED, "provenance.jsonl"), `${JSON.stringify({ memoryId: metadata.paths[path] ?? metadata.retired[path], path, ...source, recordedAt: now() })}\n`, { encoding: "utf8", mode: 0o600 });
-    }
-  }
-}
-
-async function listFiles(root: string): Promise<string[]> {
-  const files: string[] = [];
-  async function walk(current: string): Promise<void> {
-    for (const entry of await readdir(current)) {
-      const absolute = join(current, entry);
-      const info = await stat(absolute);
-      if (info.isDirectory()) await walk(absolute);
-      else if (info.isFile()) files.push(relative(root, absolute));
-    }
-  }
-  await walk(root);
-  return files;
+  async validateWorktree(worktree: string, expectedStoreId?: string): Promise<void> { return this.content.validateWorktree(worktree, expectedStoreId); }
+  async prepareDreamMetadata(worktree: string, dreamId: string): Promise<void> { return this.content.prepareDreamMetadata(worktree, dreamId); }
 }

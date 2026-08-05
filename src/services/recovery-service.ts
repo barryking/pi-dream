@@ -11,6 +11,7 @@ export type RecoveryItem =
   | { kind: "dirty_attachment"; sessionId: string; storeId: string; worktreePath: string }
   | { kind: "missing_attachment_worktree"; sessionId: string; storeId: string; worktreePath: string }
   | { kind: "interrupted_dream"; dreamId: string; state: DreamState }
+  | { kind: "interrupted_promotion"; dreamId: string }
   | { kind: "store_head_mismatch"; storeId: string; registryHead: string; gitHead?: string }
   | { kind: "orphan_candidate"; storeId: string; dreamId: string }
   | { kind: "orphan_workspace_store"; storeId: string; workspaceId: string }
@@ -44,6 +45,10 @@ export class RecoveryService {
     const manifests = await this.dreams.list();
     const knownDreamIds = new Set(manifests.map((manifest) => manifest.id));
     for (const manifest of manifests) {
+      if (manifest.state === "promoting") {
+        items.push({ kind: "interrupted_promotion", dreamId: manifest.id });
+        continue;
+      }
       if (INTERRUPTED_STATES.has(manifest.state) && !this.dreams.isWorkerRunning(manifest.id)) items.push({ kind: "interrupted_dream", dreamId: manifest.id, state: manifest.state });
     }
 

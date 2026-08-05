@@ -180,7 +180,15 @@ export class WorkspaceService {
   async primaryStore(repositoryStore: StoreRecord): Promise<StoreRecord | undefined> {
     const primary = (await this.memberships(repositoryStore)).find((item) => item.primary);
     if (!primary) return undefined;
-    const target = await this.registry.store(primary.manifest.targetStore);
+    return this.activeStore(primary.manifest);
+  }
+
+  /**
+   * `targetStore` is the Workspace's stable lineage anchor. Its active mapping
+   * selects the version future sessions and dreams must actually use.
+   */
+  async activeStore(workspace: WorkspaceManifest): Promise<StoreRecord> {
+    const target = await this.registry.store(workspace.targetStore);
     return await this.registry.active("workspace", target.scopeId) ?? target;
   }
 

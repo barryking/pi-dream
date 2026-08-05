@@ -27,6 +27,7 @@ function formatRecoveryItem(item: RecoveryItem): string {
   if (item.kind === "dirty_attachment") return `Unsaved memory from interrupted session ${item.sessionId}\n${item.worktreePath}`;
   if (item.kind === "missing_attachment_worktree") return `Missing memory attachment from session ${item.sessionId}\n${item.worktreePath}`;
   if (item.kind === "interrupted_dream") return `Interrupted Dream ${item.dreamId} · ${item.state}`;
+  if (item.kind === "interrupted_promotion") return `Promotion needs completion for Dream ${item.dreamId}\nRun /dream promote ${item.dreamId} to resume it safely.`;
   if (item.kind === "store_head_mismatch") return `Store version mismatch ${item.storeId}\nRegistry: ${item.registryHead}\nGit: ${item.gitHead ?? "missing"}`;
   if (item.kind === "orphan_candidate") return `Candidate Store without a Dream record\n${item.storeId} · ${item.dreamId}`;
   if (item.kind === "orphan_workspace_store") return `Workspace Store without a Workspace manifest\n${item.storeId} · ${item.workspaceId}`;

@@ -43,6 +43,7 @@ test("a dream creates an isolated candidate and promotion leaves the target ref 
   assert.match(await value.stores.readMemoryDocument(candidateStore, "decisions.md"), /idempotency keys/);
   assert.match(await value.dreams.provenance(manifest.id, "decisions.md"), /session-one/);
   await value.dreams.promote(manifest.id);
+  assert.equal((await value.dreams.status(manifest.id)).promotion?.previousStoreId, value.target.id);
   const active = await value.registry.active("repository", "payments");
   assert.equal(active?.id, manifest.candidateStoreId);
   assert.equal(active?.name, "Payments");
@@ -201,6 +202,88 @@ test("concurrent promotions allow only one candidate based on the same active me
   const states = await Promise.all([value.dreams.status(first.id), value.dreams.status(second.id)]);
   assert.equal(states.filter((dream) => dream.state === "promoted").length, 1);
   assert.equal(states.filter((dream) => dream.state === "succeeded").length, 1);
+});
+
+test("a promotion resumes safely after its registry update was persisted", async (t) => {
+  const value = await fixture();
+  t.after(() => rm(value.root, { recursive: true, force: true }));
+  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const succeeded = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => {
+    await writeFile(join(candidatePath, "decision.md"), "A durable decision.\n");
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "decision.md", sources: ["session://session-one"], dreamId: manifest.id })}\n`);
+  } });
+  await writeFile(value.dreams.manifestPath(manifest.id), `${JSON.stringify({ ...succeeded, state: "promoting" }, null, 2)}\n`);
+  await value.registry.update((registry) => {
+    registry.stores[value.target.id]!.state = "inactive";
+    registry.stores[manifest.candidateStoreId]!.state = "active";
+    registry.activeMappings[`${value.target.scope}:${value.target.scopeId}`] = { scope: value.target.scope, scopeId: value.target.scopeId, storeId: manifest.candidateStoreId, updatedAt: new Date().toISOString() };
+  });
+
+  await value.dreams.promote(manifest.id);
+
+  assert.equal((await value.dreams.status(manifest.id)).state, "promoted");
+  assert.equal((await value.registry.active(value.target.scope, value.target.scopeId))?.id, manifest.candidateStoreId);
+});
+
+test("a resumed promotion preserves an explicit allow-stale decision", async (t) => {
+  const value = await fixture();
+  t.after(() => rm(value.root, { recursive: true, force: true }));
+  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const succeeded = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => {
+    await writeFile(join(candidatePath, "candidate.md"), "Candidate memory.\n");
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "candidate.md", sources: ["session://session-one"], dreamId: manifest.id })}\n`);
+  } });
+  const mount = join(value.root, "advance-target");
+  await value.stores.materialize(value.target, mount);
+  await writeFile(join(mount, "newer.md"), "Newer active memory.\n");
+  await value.stores.commitAttachment(value.target, mount, "newer-session", 1, "local/test", value.target.head);
+  await value.stores.removeMaterialized(await value.registry.store(value.target.id), mount);
+  await writeFile(value.dreams.manifestPath(manifest.id), `${JSON.stringify({ ...succeeded, state: "promoting", promotion: { allowStale: true, startedAt: new Date().toISOString() } }, null, 2)}\n`);
+
+  await value.dreams.promote(manifest.id);
+
+  assert.equal((await value.dreams.status(manifest.id)).state, "promoted");
+  assert.equal((await value.registry.active(value.target.scope, value.target.scopeId))?.id, manifest.candidateStoreId);
+});
+
+test("a recovered stale promotion audits the Store it actually replaced", async (t) => {
+  const value = await fixture();
+  t.after(() => rm(value.root, { recursive: true, force: true }));
+  const staleDream = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["stale-session"] });
+  const staleSucceeded = await value.dreams.execute(staleDream.id, { execute: async ({ candidatePath }) => {
+    await writeFile(join(candidatePath, "stale.md"), "Stale candidate memory.\n");
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "stale.md", sources: ["session://stale-session"], dreamId: staleDream.id })}\n`);
+  } });
+  const newerDream = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["newer-session"] });
+  await value.dreams.execute(newerDream.id, { execute: async ({ candidatePath }) => {
+    await writeFile(join(candidatePath, "newer.md"), "Newer candidate memory.\n");
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "newer.md", sources: ["session://newer-session"], dreamId: newerDream.id })}\n`);
+  } });
+  await value.dreams.promote(newerDream.id);
+
+  const previousStoreId = newerDream.candidateStoreId;
+  await writeFile(value.dreams.manifestPath(staleDream.id), `${JSON.stringify({
+    ...staleSucceeded,
+    state: "promoting",
+    promotion: { allowStale: true, startedAt: new Date().toISOString(), previousStoreId },
+  }, null, 2)}\n`);
+  await value.registry.update((registry) => {
+    registry.stores[previousStoreId]!.state = "inactive";
+    registry.stores[staleDream.candidateStoreId]!.state = "active";
+    registry.activeMappings[`${value.target.scope}:${value.target.scopeId}`] = {
+      scope: value.target.scope,
+      scopeId: value.target.scopeId,
+      storeId: staleDream.candidateStoreId,
+      updatedAt: new Date().toISOString(),
+    };
+  });
+
+  await value.dreams.promote(staleDream.id);
+
+  const audit = (await readFile(join(value.root, "logs", "audit.jsonl"), "utf8"))
+    .trim().split("\n").map((line) => JSON.parse(line) as { type: string; dreamId?: string; previousStoreId?: string });
+  const promotion = audit.findLast((entry) => entry.type === "dream.promoted" && entry.dreamId === staleDream.id);
+  assert.equal(promotion?.previousStoreId, previousStoreId);
 });
 
 test("promotion changes the Store resolved for future repository sessions", async (t) => {

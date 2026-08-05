@@ -1,4 +1,4 @@
-export type DreamState = "created" | "queued" | "running" | "verifying" | "succeeded" | "promoted" | "discarded" | "cancel_requested" | "cancelled" | "failed";
+export type DreamState = "created" | "queued" | "running" | "verifying" | "succeeded" | "promoting" | "promoted" | "discarded" | "cancel_requested" | "cancelled" | "failed";
 
 export interface PinnedSource {
   storeId: string;
@@ -18,6 +18,11 @@ export interface DreamManifest {
   displayName?: string;
   instructions?: string;
   model?: string;
+  promotion?: {
+    allowStale: boolean;
+    startedAt: string;
+    previousStoreId?: string;
+  };
   createdAt: string;
   updatedAt: string;
 }

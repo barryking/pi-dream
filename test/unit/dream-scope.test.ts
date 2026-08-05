@@ -3,7 +3,7 @@ import test from "node:test";
 import type { DreamManifest } from "../../src/domain/dream.js";
 import type { Registry, StoreRecord } from "../../src/domain/store.js";
 import type { WorkspaceManifest } from "../../src/domain/workspace.js";
-import { dreamsForRepository } from "../../src/extension/dream-scope.js";
+import { dreamsForRepository, resolveWorkspaceMembership, workspaceScopeOptions } from "../../src/extension/dream-scope.js";
 
 function store(id: string, name: string, scope: StoreRecord["scope"], scopeId: string): StoreRecord {
   return {
@@ -79,3 +79,26 @@ test("dream browser does not expose dreams whose target Store is unknown", () =>
 
   assert.deepEqual(dreamsForRepository([dream("missing", "store_missing")], registry, repository, []), []);
 });
+
+test("workspace scope choices map overlapping names to the selected Workspace", () => {
+  const payments = { manifest: workspace("workspace_payments", "Payments"), primary: false };
+  const corePayments = { manifest: workspace("workspace_core_payments", "Core Payments"), primary: false };
+  const options = workspaceScopeOptions([payments, corePayments]);
+
+  assert.equal(options.find((item) => item.label === "Shared memory: Core Payments")?.membership.manifest.id, corePayments.manifest.id);
+  assert.equal(resolveWorkspaceMembership([payments, corePayments], "Core Payments")?.manifest.id, corePayments.manifest.id);
+});
+
+test("duplicate Workspace names require an ID and receive distinct UI labels", () => {
+  const first = { manifest: workspace("workspace_first", "Payments"), primary: false };
+  const second = { manifest: workspace("workspace_second", "Payments"), primary: false };
+  const options = workspaceScopeOptions([first, second]);
+
+  assert.deepEqual(options.map((item) => item.label), ["Shared memory: Payments · 1", "Shared memory: Payments · 2"]);
+  assert.throws(() => resolveWorkspaceMembership([first, second], "Payments"), /More than one connected shared memory/);
+  assert.equal(resolveWorkspaceMembership([first, second], second.manifest.id)?.manifest.id, second.manifest.id);
+});
+
+function workspace(id: string, name: string): WorkspaceManifest {
+  return { schemaVersion: 1, id, name, targetStore: `store_${id}`, repositories: [], connections: [] };
+}

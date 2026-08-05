@@ -13,7 +13,7 @@ import { chooseDreamSessions } from "./session-picker.js";
 import { chooseConnectionAction } from "./connection-browser.js";
 import { chooseRepositoryCandidate } from "./repository-picker.js";
 import { configureSessionMemory } from "./session-memory-menu.js";
-import { dreamsForRepository } from "./dream-scope.js";
+import { dreamsForRepository, resolveWorkspaceMembership, workspaceScopeOptions } from "./dream-scope.js";
 
 const NO_REPOSITORY_MESSAGE = "This folder is not a Git repository, so Pi Dream has no repository memory to use. Start Pi from a Git repository folder, then try again.";
 
@@ -160,15 +160,16 @@ async function chooseTarget(runtime: Runtime, repository: StoreRecord | undefine
   if (flags.target) return { target: await runtime.registry.store(flags.target) };
   if (!repository) return undefined;
   const memberships = await runtime.workspaces.memberships(repository);
-  const requestedWorkspace = flags.workspace ? memberships.find((item) => item.manifest.id === flags.workspace || item.manifest.name === flags.workspace) : undefined;
+  const requestedWorkspace = flags.workspace ? resolveWorkspaceMembership(memberships, flags.workspace) : undefined;
   if (flags.workspace && !requestedWorkspace) throw new DreamError(`No connected shared memory matches “${flags.workspace}”. Check /dream connections and try again.`, "UNKNOWN_WORKSPACE");
-  if (requestedWorkspace) return { target: await runtime.registry.store(requestedWorkspace.manifest.targetStore), workspace: requestedWorkspace.manifest };
+  if (requestedWorkspace) return { target: await runtime.workspaces.activeStore(requestedWorkspace.manifest), workspace: requestedWorkspace.manifest };
   if (!memberships.length || !ctx.hasUI) return { target: repository };
-  const choices = ["Current repository", ...memberships.map((item) => `${item.primary ? "Primary shared memory" : "Shared memory"}: ${item.manifest.name}`)];
+  const options = workspaceScopeOptions(memberships);
+  const choices = ["Current repository", ...options.map((item) => item.label)];
   const selected = await ctx.ui.select("Dream scope", choices);
   if (!selected) return undefined;
-  const membership = memberships.find((item) => selected.endsWith(item.manifest.name));
-  return membership ? { target: await runtime.registry.store(membership.manifest.targetStore), workspace: membership.manifest } : { target: repository };
+  const membership = options.find((item) => item.label === selected)?.membership;
+  return membership ? { target: await runtime.workspaces.activeStore(membership.manifest), workspace: membership.manifest } : { target: repository };
 }
 
 async function review(runtime: Runtime, id: string | undefined, ctx: ExtensionCommandContext): Promise<void> {
@@ -321,6 +322,7 @@ function friendlyDreamState(state: Awaited<ReturnType<Runtime["dreams"]["status"
   if (state === "succeeded") return "Ready to review";
   if (state === "promoted") return "Part of your memory";
   if (state === "discarded") return "Set aside";
+  if (state === "promoting") return "Promotion needs completion";
   if (state === "running" || state === "verifying" || state === "queued" || state === "created") return "Dreaming";
   if (state === "cancel_requested" || state === "cancelled") return "Cancelled";
   return "Did not complete";

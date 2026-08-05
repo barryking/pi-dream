@@ -13,7 +13,7 @@ test("completed sessions are discovered, selected, sanitized, and pinned", async
   const sessionDir = join(root, "sessions");
   const manager = SessionManager.create(cwd, sessionDir);
   manager.appendMessage({ role: "user", content: "Remember the retry policy. token=abcdefghijklmnop", timestamp: Date.now() });
-  manager.appendMessage({ role: "assistant", content: [{ type: "text", text: "Retries use stable idempotency keys." }], provider: "local", model: "test", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop", timestamp: Date.now() });
+  manager.appendMessage({ role: "assistant", content: [{ type: "text", text: "Retries use stable idempotency keys." }], api: "openai-completions", provider: "local", model: "test", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop", timestamp: Date.now() });
   const catalog = new SessionCatalog(sessionDir);
   const eligible = await catalog.eligible([cwd]);
   assert.equal(eligible.length, 1);
