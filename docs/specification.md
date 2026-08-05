@@ -893,7 +893,7 @@ Actions
   Connect a repository
   View memory
   Manage connections
-  Settings
+  Close
 ```
 
 The home screen must work with Pi's standard selection, input, confirmation, and overlay UI APIs. A command-only fallback must expose every operation for non-interactive and test environments.
@@ -971,7 +971,7 @@ When the Target is a Repository Store and the user selects another Repository St
 7. Show the output contract: a separate Candidate Store; no input Store will be modified.
 8. Start only after confirmation.
 
-When the Candidate is ready, the extension sends a concise notification with `Review now` and `Later`. Review opens a file summary, verification findings, and diff browser before offering `Promote`, `Discard`, or `Keep for later`. Promotion is never the default selected action.
+When the Candidate is ready, the extension sends a concise notification with `Review now` and `Later`. Review opens a file summary, verification findings, and diff browser before offering `Promote`, `Discard`, or `Keep for later`. Promotion is never the default selected action. After promotion, the guided UI offers `View remembered memory` immediately and explains that the remembered memory will be used by the next Pi session; the current session deliberately keeps its original attachment so its conversational context does not change mid-session.
 
 The common first-use journey—from two repositories with no Workspace to a running cross-repository dream—must be achievable without entering a Store ID, editing YAML, or understanding the Connection DAG.
 
@@ -991,7 +991,7 @@ The common first-use journey—from two repositories with no Workspace to a runn
 /memory redact <store-id> <path-or-version>
 ```
 
-Attachment changes made after a Pi session begins take effect only after `/new` unless the user explicitly requests an in-session attachment reload and the extension can do so safely.
+Attachment changes made after a Pi session begins take effect only after `/new` unless the user explicitly requests an in-session attachment reload and the extension can do so safely. In particular, promotion changes what the next session attaches, while the existing session keeps its original memory snapshot for conversational consistency.
 
 ### 15.6 Dream commands
 
