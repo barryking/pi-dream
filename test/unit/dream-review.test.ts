@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DreamManifest, VerificationReport } from "../../src/domain/dream.ts";
-import { changeLabel, dreamFailureMessage, jobDetails, reviewSummary } from "../../src/extension/dream-review.ts";
+import { changeLabel, dreamCancellationMessage, dreamFailureMessage, jobDetails, reviewSummary } from "../../src/extension/dream-review.ts";
 
 const report: VerificationReport = { schemaVersion: 1, findings: [], verifiedAt: "2026-08-04T00:00:00.000Z" };
 
@@ -25,6 +25,12 @@ test("dream failures use the dream metaphor instead of exposing an internal stat
   const message = dreamFailureMessage();
   assert.equal(message, "☾ We awoke abruptly from the dream, unable to remember it. Try /dream again.");
   assert.doesNotMatch(message, /failed/i);
+});
+
+test("cancelled dreams do not tell the user to retry a failure", () => {
+  const message = dreamCancellationMessage();
+  assert.equal(message, "☾ The dream was cancelled. Your memory remains untouched.");
+  assert.doesNotMatch(message, /failed|try \/dream/i);
 });
 
 test("technical job details retain identifiers on demand", () => {

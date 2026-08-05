@@ -120,8 +120,8 @@ export class DreamService {
     const candidate = await this.registry.store(manifest.candidateStoreId);
     let candidateHead = candidate.head;
     const candidatePath = join(this.root, "worktrees", "dreams", id);
-    await this.stores.materialize(candidate, candidatePath);
     try {
+      await this.stores.materialize(candidate, candidatePath);
       await executor.execute({ candidatePath, runPath: this.runPath(id), manifest });
       await this.stores.prepareDreamMetadata(candidatePath, id);
       const partialCommit = await this.git.commitAll(candidatePath, `dream: candidate output ${id}`, { "Pi-Dream-Dream": id, "Pi-Dream-Store": candidate.id });

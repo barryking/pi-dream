@@ -9,6 +9,7 @@ import { DreamService } from "../../src/services/dream-service.ts";
 import { RegistryService } from "../../src/services/registry-service.ts";
 import { StoreService } from "../../src/services/store-service.ts";
 import { VerificationService } from "../../src/services/verification-service.ts";
+import { DreamError } from "../../src/core/errors.ts";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "pi-dream-test-"));
@@ -65,6 +66,23 @@ test("verification rejects a candidate that contains a secret without touching t
   assert.match(await readFile(join(value.dreams.runPath(manifest.id), "error.log"), "utf8"), /verification/i);
   const failedCandidate = await value.registry.store(manifest.candidateStoreId);
   assert.match((await value.git.run(["--git-dir", value.stores.lineagePath(failedCandidate.lineageId), "show", `${failedCandidate.head}:unsafe.md`])).stdout, /token=/);
+});
+
+test("materialization failures record structured failure state", async (t) => {
+  const value = await fixture();
+  t.after(() => rm(value.root, { recursive: true, force: true }));
+  const originalMaterialize = value.stores.materialize.bind(value.stores);
+  value.stores.materialize = async () => { throw new DreamError("Candidate worktree could not be created", "MATERIALIZATION_FAILED"); };
+  t.after(() => { value.stores.materialize = originalMaterialize; });
+  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  let executed = false;
+
+  const result = await value.dreams.execute(manifest.id, { execute: async () => { executed = true; } });
+
+  assert.equal(executed, false);
+  assert.equal(result.state, "failed");
+  assert.equal(result.failure?.code, "MATERIALIZATION_FAILED");
+  assert.equal(result.failure?.message, "Candidate worktree could not be created");
 });
 
 test("verification blocks new claims that do not declare evidence", async (t) => {

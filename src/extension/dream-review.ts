@@ -18,6 +18,10 @@ export function dreamFailureMessage(): string {
   return "☾ We awoke abruptly from the dream, unable to remember it. Try /dream again.";
 }
 
+export function dreamCancellationMessage(): string {
+  return "☾ The dream was cancelled. Your memory remains untouched.";
+}
+
 export function reviewSummary(displayName: string, memoryName: string, changes: DreamChange[], report: VerificationReport): string {
   const counts = new Map<DreamChange["kind"], number>();
   for (const change of changes) counts.set(change.kind, (counts.get(change.kind) ?? 0) + 1);

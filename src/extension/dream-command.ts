@@ -5,7 +5,7 @@ import type { StoreRecord } from "../domain/store.js";
 import type { WorkspaceManifest } from "../domain/workspace.js";
 import { DreamError } from "../core/errors.js";
 import type { Runtime } from "./runtime.js";
-import { changeLabel, dreamFailureMessage, dreamName, jobDetails, reviewSummary } from "./dream-review.js";
+import { changeLabel, dreamCancellationMessage, dreamFailureMessage, dreamName, jobDetails, reviewSummary } from "./dream-review.js";
 import { currentRepositoryStore, notify, notifySuccess, parseFlags } from "./ui.js";
 import { browseAvailableMemory, browseMemory } from "./memory-browser.js";
 import { NO_ADDITIONAL_MEMORY, repositoryMemoryOptions, USE_REPOSITORY_MEMORY } from "./source-picker.js";
@@ -161,6 +161,8 @@ async function runDream(runtime: Runtime, words: string[], ctx: ExtensionCommand
     if (!ctx.hasUI) return;
     if (complete.state === "succeeded") {
       notifySuccess(ctx, `☾ The dream has settled: ${dreamName(complete)}. Run /dream to see what it remembered.`);
+    } else if (complete.state === "cancelled") {
+      ctx.ui.notify(dreamCancellationMessage(), "info");
     } else {
       ctx.ui.notify(dreamFailureMessage(), "error");
     }
