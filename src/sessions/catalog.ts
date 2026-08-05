@@ -31,7 +31,7 @@ export class SessionCatalog {
     const directory = join(runPath, "transcripts");
     await mkdir(directory, { recursive: true, mode: 0o700 });
     return Promise.all(sessions.map(async (session) => {
-      const prepared = await prepareTranscript(session.path);
+      const prepared = await prepareTranscript(session.path, session.id);
       const preparedPath = join(directory, `${session.id}.md`);
       await writeFile(preparedPath, prepared.content, { encoding: "utf8", mode: 0o600 });
       return { id: session.id, sourcePath: session.path, preparedPath, sha256: prepared.sha256, entryIds: prepared.entryIds };

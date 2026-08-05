@@ -18,6 +18,7 @@ export interface DreamManifest {
   displayName?: string;
   instructions?: string;
   model?: string;
+  failure?: DreamFailure;
   promotion?: {
     allowStale: boolean;
     startedAt: string;
@@ -25,6 +26,12 @@ export interface DreamManifest {
   };
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DreamFailure {
+  code: string;
+  message: string;
+  occurredAt: string;
 }
 
 export interface DreamSessionEvidence {

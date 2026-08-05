@@ -6,6 +6,14 @@ Notable user-facing changes are recorded here. Pi Dream follows [Semantic Versio
 
 Nothing yet.
 
+## 0.2.1 - 2026-08-05
+
+### Fixed
+
+- Dream workers receive exact, copyable provenance references for session and Store evidence instead of having to infer hidden entry IDs.
+- Transcript truncation no longer leaves omitted evidence eligible for provenance verification.
+- Interrupted dreams now use a clear, user-facing message instead of exposing the internal `failed` state.
+
 ## 0.2.0 - 2026-08-05
 
 ### Added

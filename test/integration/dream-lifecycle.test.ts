@@ -9,6 +9,7 @@ import { DreamService } from "../../src/services/dream-service.ts";
 import { RegistryService } from "../../src/services/registry-service.ts";
 import { StoreService } from "../../src/services/store-service.ts";
 import { VerificationService } from "../../src/services/verification-service.ts";
+import { DreamError } from "../../src/core/errors.ts";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "pi-dream-test-"));
@@ -58,10 +59,30 @@ test("verification rejects a candidate that contains a secret without touching t
   const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
   const result = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => writeFile(join(candidatePath, "unsafe.md"), "token=abcdefghijklmnop\n") });
   assert.equal(result.state, "failed");
+  assert.equal(result.failure?.code, "VERIFICATION_FAILED");
+  assert.match(result.failure?.message ?? "", /did not pass verification/);
+  assert.ok(result.failure?.occurredAt);
   assert.equal((await value.registry.store(value.target.id)).head, before);
   assert.match(await readFile(join(value.dreams.runPath(manifest.id), "error.log"), "utf8"), /verification/i);
   const failedCandidate = await value.registry.store(manifest.candidateStoreId);
   assert.match((await value.git.run(["--git-dir", value.stores.lineagePath(failedCandidate.lineageId), "show", `${failedCandidate.head}:unsafe.md`])).stdout, /token=/);
+});
+
+test("materialization failures record structured failure state", async (t) => {
+  const value = await fixture();
+  t.after(() => rm(value.root, { recursive: true, force: true }));
+  const originalMaterialize = value.stores.materialize.bind(value.stores);
+  value.stores.materialize = async () => { throw new DreamError("Candidate worktree could not be created", "MATERIALIZATION_FAILED"); };
+  t.after(() => { value.stores.materialize = originalMaterialize; });
+  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  let executed = false;
+
+  const result = await value.dreams.execute(manifest.id, { execute: async () => { executed = true; } });
+
+  assert.equal(executed, false);
+  assert.equal(result.state, "failed");
+  assert.equal(result.failure?.code, "MATERIALIZATION_FAILED");
+  assert.equal(result.failure?.message, "Candidate worktree could not be created");
 });
 
 test("verification blocks new claims that do not declare evidence", async (t) => {
@@ -144,6 +165,12 @@ test("accepted attachment edits become attributable Store commits", async (t) =>
 test("source Store contents are pinned as read-only dream evidence", async (t) => {
   const value = await fixture();
   t.after(() => rm(value.root, { recursive: true, force: true }));
+  const targetMount = join(value.root, "target-evidence-mount");
+  await value.stores.materialize(value.target, targetMount);
+  await writeFile(join(targetMount, "payments.md"), "# Payments\n\nRetries use stable idempotency keys.\n");
+  await value.stores.commitAttachment(value.target, targetMount, "target-session", 1, "local/test", value.target.head);
+  await value.stores.removeMaterialized(await value.registry.store(value.target.id), targetMount);
+  const refreshedTarget = await value.registry.store(value.target.id);
   const source = await value.stores.createStore({ name: "Payments Web", description: "Web memory", scope: "repository", scopeId: "payments-web" });
   const mount = join(value.root, "source-mount");
   await value.stores.materialize(source, mount);
@@ -151,10 +178,25 @@ test("source Store contents are pinned as read-only dream evidence", async (t) =
   await value.stores.commitAttachment(source, mount, "source-session", 1, "local/test", source.head);
   await value.stores.removeMaterialized(await value.registry.store(source.id), mount);
   const refreshedSource = await value.registry.store(source.id);
-  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sourceStoreIds: [source.id], sessionIds: ["session-one"] });
+  const manifest = await value.dreams.start({ targetStoreId: refreshedTarget.id, sourceStoreIds: [source.id], sessionIds: ["session-one"] });
   const snapshot = await readFile(join(value.dreams.runPath(manifest.id), "sources", source.id, "integration.md"), "utf8");
   assert.match(snapshot, /retry contract/);
   assert.equal(manifest.sourceStores[0]?.commit, refreshedSource.head);
+  const evidenceIndex = JSON.parse(await readFile(join(value.dreams.runPath(manifest.id), "evidence-index.json"), "utf8")) as {
+    stores: Array<{ storeId: string; commit: string; root: string; documents: Array<{ path: string; source: string }> }>;
+  };
+  assert.deepEqual(evidenceIndex.stores.find((item) => item.storeId === source.id), {
+    storeId: source.id,
+    commit: refreshedSource.head,
+    root: `sources/${source.id}`,
+    documents: [{ path: "integration.md", source: `memory://${source.id}/integration.md@${refreshedSource.head}` }],
+  });
+  assert.deepEqual(evidenceIndex.stores.find((item) => item.storeId === refreshedTarget.id), {
+    storeId: refreshedTarget.id,
+    commit: refreshedTarget.head,
+    root: ".",
+    documents: [{ path: "payments.md", source: `memory://${refreshedTarget.id}/payments.md@${refreshedTarget.head}` }],
+  });
 });
 
 test("concurrent memory writes never silently overwrite and retain the losing commit", async (t) => {

@@ -5,6 +5,7 @@ import type { StoreRecord } from "../domain/store.js";
 import { GitStoreBackend } from "../git/backend.js";
 import { assertSafeRelativePath } from "../security/paths.js";
 import { StoreService } from "./store-service.js";
+import { parseSourceReference } from "../provenance/source-reference.js";
 
 interface PinnedEvidenceStore {
   store: StoreRecord;
@@ -65,23 +66,20 @@ export class VerificationService {
   }
 
   private async validSource(source: string, manifest: DreamManifest, evidenceStores: PinnedEvidenceStore[]): Promise<boolean> {
-    const session = /^session:\/\/([^/]+)(?:\/([^/]+))?$/.exec(source);
-    if (session) {
-      const [, sessionId, entryId] = session;
-      if (!sessionId || !manifest.sessionIds.includes(sessionId)) return false;
-      const prepared = manifest.sessions.find((item) => item.id === sessionId);
-      if (!prepared) return entryId === undefined;
-      return entryId !== undefined && prepared.entryIds.includes(entryId);
+    const reference = parseSourceReference(source);
+    if (!reference) return false;
+    if (reference.kind === "session") {
+      if (!manifest.sessionIds.includes(reference.sessionId)) return false;
+      const prepared = manifest.sessions.find((item) => item.id === reference.sessionId);
+      if (!prepared) return reference.entryId === undefined;
+      return reference.entryId !== undefined && prepared.entryIds.includes(reference.entryId);
     }
 
-    const memory = /^memory:\/\/([^/]+)\/(.+)@([^@]+)$/.exec(source);
-    if (!memory) return false;
-    const [, storeId, path, commit] = memory;
-    const pinned = evidenceStores.find((item) => item.store.id === storeId && item.commit === commit);
-    if (!pinned || !path) return false;
+    const pinned = evidenceStores.find((item) => item.store.id === reference.storeId && item.commit === reference.commit);
+    if (!pinned) return false;
     try {
-      assertSafeRelativePath(path);
-      await this.git.run(["--git-dir", this.stores.lineagePath(pinned.store.lineageId), "show", `${pinned.commit}:${path}`]);
+      assertSafeRelativePath(reference.path);
+      await this.git.run(["--git-dir", this.stores.lineagePath(pinned.store.lineageId), "show", `${pinned.commit}:${reference.path}`]);
       return true;
     } catch {
       return false;
