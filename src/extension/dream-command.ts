@@ -7,7 +7,7 @@ import { DreamError } from "../core/errors.js";
 import type { Runtime } from "./runtime.js";
 import { changeLabel, dreamName, jobDetails, reviewSummary } from "./dream-review.js";
 import { currentRepositoryStore, notify, notifySuccess, parseFlags } from "./ui.js";
-import { browseAvailableMemory } from "./memory-browser.js";
+import { browseAvailableMemory, browseMemory } from "./memory-browser.js";
 import { NO_ADDITIONAL_MEMORY, repositoryMemoryOptions, USE_REPOSITORY_MEMORY } from "./source-picker.js";
 import { chooseDreamSessions } from "./session-picker.js";
 import { chooseConnectionAction } from "./connection-browser.js";
@@ -37,7 +37,7 @@ export function registerDreamCommand(pi: ExtensionAPI, runtime: Runtime): void {
       if (action === "inspect" && words[0] && words[1]) return notify(ctx, await runtime.dreams.inspect(words[0], words[1]));
       if (action === "provenance" && words[0]) return notify(ctx, await runtime.dreams.provenance(words[0], words[1]));
       if (action === "refresh" && words[0]) { const stale = await runtime.dreams.status(words[0]); await runDream(runtime, ["--source", stale.candidateStoreId], ctx); return; }
-      if (action === "promote" && words[0]) { const dream = await runtime.dreams.status(words[0]); await runtime.dreams.promote(words[0], words.includes("--allow-stale")); return notify(ctx, `${dreamName(dream)} is now part of your memory. Your previous memory remains available.`); }
+      if (action === "promote" && words[0]) { const dream = await runtime.dreams.status(words[0]); await runtime.dreams.promote(words[0], words.includes("--allow-stale")); return notify(ctx, rememberedMessage(dreamName(dream))); }
       if (action === "discard" && words[0]) { const dream = await runtime.dreams.status(words[0]); await runtime.dreams.discard(words[0]); return notify(ctx, `${dreamName(dream)} was set aside. Your memory is unchanged.`); }
       if (action === "cancel" && words[0]) { await runtime.dreams.cancel(words[0]); return notify(ctx, "The dream is being cancelled. Your memory remains untouched."); }
       notify(ctx, "Usage: /dream [run|review|list|status|diff|inspect|provenance|verify|refresh|promote|discard|cancel|connect|disconnect|connections|workspace]");
@@ -51,20 +51,25 @@ async function dreamHome(runtime: Runtime, ctx: ExtensionCommandContext): Promis
     if (!repository) {
       const message = `☾ Pi Dream\n\n${NO_REPOSITORY_MESSAGE}`;
       if (!ctx.hasUI) return notify(ctx, message);
-      await ctx.ui.select(message, ["Later"]);
+      await ctx.ui.select(message, ["Close"]);
       return;
     }
     const memberships = await runtime.workspaces.memberships(repository);
-    const sessions = await runtime.sessions.eligible([ctx.cwd], ctx.sessionManager.getSessionId());
+    const completedSessions = await runtime.sessions.eligible([ctx.cwd], ctx.sessionManager.getSessionId());
+    const lastPromotedAt = await runtime.dreams.lastPromotedAt(repository);
+    const newSessions = completedSessions.filter((session) => !lastPromotedAt || session.modified > lastPromotedAt);
     const candidates = (await scopedDreams(runtime, repository, memberships)).filter((dream) => dream.state === "succeeded");
     const primary = memberships.find((item) => item.primary);
     const sessionMode = runtime.sessionMemory.mode(ctx.sessionManager.getSessionId());
     const sessionMemory = primary && sessionMode !== "repository_only" ? "Repository + shared memory" : "Repository memory only";
-    const summary = `☾ Pi Dream — ${repository.name}\n\nMemory          ${repository.name}\nShared memory   ${primary?.manifest.name ?? "Not connected"}\nThis session    ${sessionMemory}\nSessions        ${sessions.length} completed and eligible\nDreams          ${candidates.length} ready to review`;
+    const sessionSummary = completedSessions.length
+      ? `${completedSessions.length} completed · ${newSessions.length ? `${newSessions.length} new to remember` : "none new to remember"}`
+      : "No completed sessions yet";
+    const summary = `☾ Pi Dream — ${repository.name}\n\nMemory          ${repository.name}\nShared memory   ${primary?.manifest.name ?? "Not connected"}\nThis session    ${sessionMemory}\nSessions        ${sessionSummary}\nDreams          ${candidates.length} ready to review`;
     if (!ctx.hasUI) return notify(ctx, summary);
-    const actions = ["Begin a dream", ...(candidates.length ? ["Review a dream"] : []), ...(primary ? ["Memory for this session"] : []), "Connect a repository", "View memory", "Manage connections", "Later"];
+    const actions = ["Begin a dream", ...(candidates.length ? ["Review a dream"] : []), ...(primary ? ["Memory for this session"] : []), "Connect a repository", "View memory", "Manage connections", "Close"];
     const selected = await ctx.ui.select(summary, actions);
-    if (!selected || selected === "Later") return;
+    if (!selected || selected === "Close") return;
     if (selected === "Begin a dream") {
       if (await runDream(runtime, [], ctx)) return;
       continue;
@@ -118,7 +123,8 @@ async function runDream(runtime: Runtime, words: string[], ctx: ExtensionCommand
   const sourceStores = await Promise.all(sourceStoreIds.map((id) => runtime.registry.store(id)));
   const roots = [ctx.cwd, ...(await Promise.all(sourceStores.map((store) => runtime.stores.repositoryRootsForStore(store.id)))).flat()];
   const lastPromotedAt = await runtime.dreams.lastPromotedAt(target);
-  const eligible = (await runtime.sessions.eligible(roots, ctx.sessionManager.getSessionId())).filter((session) => !lastPromotedAt || session.modified > lastPromotedAt);
+  const completedSessions = await runtime.sessions.eligible(roots, ctx.sessionManager.getSessionId());
+  const eligible = completedSessions.filter((session) => !lastPromotedAt || session.modified > lastPromotedAt);
   let selectors = flags.sessions?.split(",").filter(Boolean);
   if (ctx.hasUI && flags.yes !== "true" && !selectors && eligible.length) {
     while (!selectors) {
@@ -133,7 +139,13 @@ async function runDream(runtime: Runtime, words: string[], ctx: ExtensionCommand
     }
   }
   const sessions = runtime.sessions.select(eligible, selectors);
-  if (!sessions.length) { notify(ctx, "No completed eligible Pi sessions were found. Finish a session, then run /dream again.", "warning"); return false; }
+  if (!sessions.length) {
+    const message = completedSessions.length
+      ? "No new completed sessions were found since your last remembered dream. Finish another session, then run /dream again."
+      : "No completed Pi sessions were found yet. Finish a session, then run /dream again.";
+    notify(ctx, message, "warning");
+    return false;
+  }
   const model = flags.model ?? (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined);
   const preview = `Memory       ${target.name}\nSessions     ${sessions.length} completed session${sessions.length === 1 ? "" : "s"}\nAdditional memories  ${sourceStores.length ? sourceStores.map((store) => store.name).join(", ") : "None"}\nModel        ${model ?? "Pi default model"}\n\nA separate memory will take shape for you to review. Your current memory stays untouched.`;
   const confirmed = flags.yes === "true" || (ctx.hasUI && await ctx.ui.confirm("Let the memory settle?", preview));
@@ -187,15 +199,21 @@ async function review(runtime: Runtime, id: string | undefined, ctx: ExtensionCo
     if (!action || action === "Keep for later") return;
     if (action === "Review memory") await reviewMemories(runtime, candidate.id, changes, ctx);
     if (action === "Technical details") await reviewTechnicalDetails(runtime, candidate, report, ctx);
-    if (action === "Remember this" && await ctx.ui.confirm("Remember this?", "This reviewed memory will become active in future sessions. Your previous memory remains available.")) {
+    if (action === "Remember this" && await ctx.ui.confirm("Remember this?", "This reviewed memory will be used automatically when you start your next Pi session. This session keeps the memory it started with, so its context does not change partway through.")) {
       await runtime.dreams.promote(candidate.id);
-      return notify(ctx, `${dreamName(candidate)} is now part of your memory. Your previous memory remains available.`);
+      const next = await ctx.ui.select(rememberedMessage(dreamName(candidate)), ["View remembered memory", "Done"]);
+      if (next === "View remembered memory") await browseMemory(runtime, await runtime.registry.store(candidate.candidateStoreId), ctx);
+      return;
     }
     if (action === "Discard" && await ctx.ui.confirm("Discard this dream?", "Your current memory will remain unchanged.")) {
       await runtime.dreams.discard(candidate.id);
       return notify(ctx, `${dreamName(candidate)} was set aside. Your memory is unchanged.`);
     }
   }
+}
+
+function rememberedMessage(name: string): string {
+  return `${name} is now part of your memory.\n\nIt will be used automatically when you start your next Pi session. This session keeps the memory it started with, so Pi's context does not change partway through. You can view the remembered memory now.`;
 }
 
 async function reviewMemories(runtime: Runtime, id: string, changes: Awaited<ReturnType<Runtime["dreams"]["changes"]>>, ctx: ExtensionCommandContext): Promise<void> {

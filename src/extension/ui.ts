@@ -15,9 +15,18 @@ export async function currentRepositoryStore(runtime: Runtime, ctx: ExtensionCom
   const registry = await runtime.registry.read();
   for (const attachment of registry.attachments[ctx.sessionManager.getSessionId()] ?? []) {
     const store = registry.stores[attachment.storeId];
-    if (store?.scope === "repository") return store;
+    if (store?.scope === "repository") return activeStore(runtime, store);
   }
   return undefined;
+}
+
+/**
+ * A session keeps its original attachment, while the active mapping selects
+ * what a newly started session will use. Guided surfaces should show the
+ * latter so a remembered dream is visible straight away.
+ */
+export async function activeStore(runtime: Runtime, store: StoreRecord): Promise<StoreRecord> {
+  return await runtime.registry.active(store.scope, store.scopeId) ?? store;
 }
 
 export function parseFlags(words: string[]): Record<string, string> {

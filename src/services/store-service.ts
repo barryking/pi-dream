@@ -51,8 +51,6 @@ export class StoreService {
       const worktree = join(this.root, "worktrees", "bootstrap", id);
       await this.content.writeStoreMetadata(worktree, record);
       await this.git.run(["init"], { cwd: worktree });
-      await this.git.run(["config", "user.name", "Pi Dream"], { cwd: worktree });
-      await this.git.run(["config", "user.email", "pi-dream@localhost"], { cwd: worktree });
       await this.git.run(["add", "-A"], { cwd: worktree });
       await this.git.run(["commit", "-m", `memory: create ${id}`], { cwd: worktree });
       const head = (await this.git.run(["rev-parse", "HEAD"], { cwd: worktree })).stdout;
