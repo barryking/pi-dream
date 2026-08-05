@@ -213,6 +213,8 @@ npm run check
 npm pack --dry-run
 ```
 
+`npm pack --dry-run` shows exactly which files a package publish would include, without publishing anything.
+
 The suite uses real temporary Git repositories and real Pi RPC processes. Its deterministic end-to-end journeys cover extension loading, persisted sessions, cross-repository shared-memory dreams, review and provenance, promotion into future sessions, and discard safety. Lower-level tests cover Store commits, candidate isolation, concurrency, recovery, secret redaction, connection DAG validation, and switching session memory without removing a connection.
 
 Contributor references:
