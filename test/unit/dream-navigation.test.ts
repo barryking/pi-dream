@@ -130,7 +130,8 @@ test("a caught dream failure is presented as information rather than a UI error"
     ui: { notify: (message: string, type: string) => { notifications.push({ message, type }); } },
   } as unknown as ExtensionCommandContext;
 
-  await handler?.("run --yes", ctx);
+  assert.ok(handler, "registerDreamCommand should register the /dream handler");
+  await handler("run --yes", ctx);
   await new Promise<void>((resolve) => setImmediate(resolve));
 
   const failure = notifications.find((notification) => notification.message.includes("awoke abruptly"));
