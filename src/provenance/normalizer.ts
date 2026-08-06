@@ -76,10 +76,7 @@ function allowedSources(manifest: DreamManifest, memorySources: Iterable<string>
   const allowed = new Set(memorySources);
   for (const sessionId of manifest.sessionIds) {
     const prepared = manifest.sessions.find((session) => session.id === sessionId);
-    if (!prepared) {
-      allowed.add(`session://${sessionId}`);
-      continue;
-    }
+    if (!prepared) continue;
     for (const entryId of prepared.entryIds) allowed.add(sessionSourceReference(sessionId, entryId));
   }
   return allowed;

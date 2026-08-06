@@ -10,6 +10,9 @@ import { RegistryService } from "../../src/services/registry-service.ts";
 import { StoreService } from "../../src/services/store-service.ts";
 import { VerificationService } from "../../src/services/verification-service.ts";
 import { DreamError } from "../../src/core/errors.ts";
+import { sessionSourceReference } from "../../src/provenance/source-reference.ts";
+
+const TEST_ENTRY_ID = "entry-one";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "pi-dream-test-"));
@@ -23,15 +26,30 @@ async function fixture() {
   return { root, git, registry, stores, dreams, target };
 }
 
+async function startDream(dreams: DreamService, input: Parameters<DreamService["start"]>[0]) {
+  const started = await dreams.start(input);
+  return dreams.setSessionEvidence(started.id, input.sessionIds.map((id) => ({
+    id,
+    sourcePath: join(dreams.runPath(started.id), "fixtures", `${id}.jsonl`),
+    preparedPath: join(dreams.runPath(started.id), "transcripts", `${id}.md`),
+    sha256: "fixture",
+    entryIds: [TEST_ENTRY_ID],
+  })));
+}
+
+function sessionSource(sessionId: string): string {
+  return sessionSourceReference(sessionId, TEST_ENTRY_ID);
+}
+
 test("a dream creates an isolated candidate and promotion leaves the target ref unchanged", async (t) => {
   const value = await fixture();
   t.after(() => rm(value.root, { recursive: true, force: true }));
   const before = await value.git.readRef(value.stores.lineagePath(value.target.lineageId), value.target.ref);
-  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const manifest = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["session-one"] });
   assert.notEqual(manifest.candidateStoreId, value.target.id);
   const result = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => {
     await writeFile(join(candidatePath, "decisions.md"), "# Payments\n\nUse idempotency keys for retries.\n");
-    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "decisions.md", sources: ["session://session-one"], dreamId: manifest.id })}\n`);
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "decisions.md", sources: [sessionSource("session-one")], dreamId: manifest.id })}\n`);
   } });
   assert.equal(result.state, "succeeded");
   assert.equal(result.displayName, "Payments, remembered");
@@ -56,7 +74,7 @@ test("verification rejects a candidate that contains a secret without touching t
   const value = await fixture();
   t.after(() => rm(value.root, { recursive: true, force: true }));
   const before = value.target.head;
-  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const manifest = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["session-one"] });
   const result = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => writeFile(join(candidatePath, "unsafe.md"), "token=abcdefghijklmnop\n") });
   assert.equal(result.state, "failed");
   assert.equal(result.failure?.code, "VERIFICATION_FAILED");
@@ -74,7 +92,7 @@ test("materialization failures record structured failure state", async (t) => {
   const originalMaterialize = value.stores.materialize.bind(value.stores);
   value.stores.materialize = async () => { throw new DreamError("Candidate worktree could not be created", "MATERIALIZATION_FAILED"); };
   t.after(() => { value.stores.materialize = originalMaterialize; });
-  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const manifest = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["session-one"] });
   let executed = false;
 
   const result = await value.dreams.execute(manifest.id, { execute: async () => { executed = true; } });
@@ -88,7 +106,7 @@ test("materialization failures record structured failure state", async (t) => {
 test("verification blocks new claims that do not declare evidence", async (t) => {
   const value = await fixture();
   t.after(() => rm(value.root, { recursive: true, force: true }));
-  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const manifest = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["session-one"] });
   const result = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => writeFile(join(candidatePath, "unsupported.md"), "The production database is hosted on Mars.\n") });
   assert.equal(result.state, "failed");
   const report = await value.dreams.report(manifest.id);
@@ -98,7 +116,7 @@ test("verification blocks new claims that do not declare evidence", async (t) =>
 test("verification rejects fabricated provenance sources", async (t) => {
   const value = await fixture();
   t.after(() => rm(value.root, { recursive: true, force: true }));
-  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const manifest = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["session-one"] });
   const result = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => {
     await writeFile(join(candidatePath, "unsupported.md"), "The production database is hosted on Mars.\n");
     await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "unsupported.md", sources: ["session://fabricated-session"], dreamId: manifest.id })}\n`);
@@ -107,22 +125,28 @@ test("verification rejects fabricated provenance sources", async (t) => {
   assert.ok((await value.dreams.report(manifest.id)).findings.some((finding) => finding.code === "INVALID_PROVENANCE"));
 });
 
+test("verification rejects broad session provenance without prepared entry evidence", async (t) => {
+  const value = await fixture();
+  t.after(() => rm(value.root, { recursive: true, force: true }));
+  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const result = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => {
+    await writeFile(join(candidatePath, "unsupported.md"), "A claim without exact entry evidence.\n");
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "unsupported.md", sources: ["session://session-one"], dreamId: manifest.id })}\n`);
+  } });
+
+  assert.equal(result.state, "failed");
+  assert.ok((await value.dreams.report(manifest.id)).findings.some((finding) => finding.code === "INVALID_PROVENANCE"));
+});
+
 test("unsupported provenance is removed when exact supplied evidence remains", async (t) => {
   const value = await fixture();
   t.after(() => rm(value.root, { recursive: true, force: true }));
-  const started = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
-  const manifest = await value.dreams.setSessionEvidence(started.id, [{
-    id: "session-one",
-    sourcePath: join(value.root, "session-one.jsonl"),
-    preparedPath: join(value.dreams.runPath(started.id), "transcripts", "session-one.md"),
-    sha256: "fixture",
-    entryIds: ["entry-one"],
-  }]);
+  const manifest = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["session-one"] });
   const result = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => {
     await writeFile(join(candidatePath, "supported.md"), "A claim grounded in supplied evidence.\n");
     await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({
       path: "supported.md",
-      sources: ["session://session-one/entry-one", "session://session-one"],
+      sources: [sessionSource("session-one"), "session://session-one"],
       dreamId: manifest.id,
     })}\n`);
   } });
@@ -138,7 +162,7 @@ test("unsupported provenance is removed when exact supplied evidence remains", a
 test("verification rejects fabricated paths in pinned Store provenance", async (t) => {
   const value = await fixture();
   t.after(() => rm(value.root, { recursive: true, force: true }));
-  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const manifest = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["session-one"] });
   const result = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => {
     await writeFile(join(candidatePath, "unsupported.md"), "A claim with a made-up Store path.\n");
     const source = `memory://${value.target.id}/does-not-exist.md@${value.target.head}`;
@@ -158,10 +182,10 @@ test("verification blocks excessively destructive consolidation", async (t) => {
   await value.stores.commitAttachment(value.target, mount, "seed-session", 1, "local/test", value.target.head);
   const seeded = await value.registry.store(value.target.id);
   await value.stores.removeMaterialized(seeded, mount);
-  const manifest = await value.dreams.start({ targetStoreId: seeded.id, sessionIds: ["session-one"] });
+  const manifest = await startDream(value.dreams, { targetStoreId: seeded.id, sessionIds: ["session-one"] });
   const result = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => {
     await unlink(join(candidatePath, "one.md")); await unlink(join(candidatePath, "two.md"));
-    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "one.md", sources: ["session://session-one"], dreamId: manifest.id })}\n${JSON.stringify({ path: "two.md", sources: ["session://session-one"], dreamId: manifest.id })}\n`);
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "one.md", sources: [sessionSource("session-one")], dreamId: manifest.id })}\n${JSON.stringify({ path: "two.md", sources: [sessionSource("session-one")], dreamId: manifest.id })}\n`);
   } });
   assert.equal(result.state, "failed");
   assert.ok((await value.dreams.report(manifest.id)).findings.some((finding) => finding.code === "EXCESSIVE_DELETION"));
@@ -206,7 +230,7 @@ test("source Store contents are pinned as read-only dream evidence", async (t) =
   await value.stores.commitAttachment(source, mount, "source-session", 1, "local/test", source.head);
   await value.stores.removeMaterialized(await value.registry.store(source.id), mount);
   const refreshedSource = await value.registry.store(source.id);
-  const manifest = await value.dreams.start({ targetStoreId: refreshedTarget.id, sourceStoreIds: [source.id], sessionIds: ["session-one"] });
+  const manifest = await startDream(value.dreams, { targetStoreId: refreshedTarget.id, sourceStoreIds: [source.id], sessionIds: ["session-one"] });
   const snapshot = await readFile(join(value.dreams.runPath(manifest.id), "sources", source.id, "integration.md"), "utf8");
   assert.match(snapshot, /retry contract/);
   assert.equal(manifest.sourceStores[0]?.commit, refreshedSource.head);
@@ -250,16 +274,16 @@ test("concurrent memory writes never silently overwrite and retain the losing co
 test("concurrent promotions allow only one candidate based on the same active memory", async (t) => {
   const value = await fixture();
   t.after(() => rm(value.root, { recursive: true, force: true }));
-  const first = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
-  const second = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-two"] });
+  const first = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const second = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["session-two"] });
   await Promise.all([
     value.dreams.execute(first.id, { execute: async ({ candidatePath }) => {
       await writeFile(join(candidatePath, "first.md"), "First candidate.\n");
-      await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "first.md", sources: ["session://session-one"], dreamId: first.id })}\n`);
+      await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "first.md", sources: [sessionSource("session-one")], dreamId: first.id })}\n`);
     } }),
     value.dreams.execute(second.id, { execute: async ({ candidatePath }) => {
       await writeFile(join(candidatePath, "second.md"), "Second candidate.\n");
-      await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "second.md", sources: ["session://session-two"], dreamId: second.id })}\n`);
+      await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "second.md", sources: [sessionSource("session-two")], dreamId: second.id })}\n`);
     } }),
   ]);
 
@@ -277,10 +301,10 @@ test("concurrent promotions allow only one candidate based on the same active me
 test("a promotion resumes safely after its registry update was persisted", async (t) => {
   const value = await fixture();
   t.after(() => rm(value.root, { recursive: true, force: true }));
-  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const manifest = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["session-one"] });
   const succeeded = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => {
     await writeFile(join(candidatePath, "decision.md"), "A durable decision.\n");
-    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "decision.md", sources: ["session://session-one"], dreamId: manifest.id })}\n`);
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "decision.md", sources: [sessionSource("session-one")], dreamId: manifest.id })}\n`);
   } });
   await writeFile(value.dreams.manifestPath(manifest.id), `${JSON.stringify({ ...succeeded, state: "promoting" }, null, 2)}\n`);
   await value.registry.update((registry) => {
@@ -298,10 +322,10 @@ test("a promotion resumes safely after its registry update was persisted", async
 test("a resumed promotion preserves an explicit allow-stale decision", async (t) => {
   const value = await fixture();
   t.after(() => rm(value.root, { recursive: true, force: true }));
-  const manifest = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["session-one"] });
+  const manifest = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["session-one"] });
   const succeeded = await value.dreams.execute(manifest.id, { execute: async ({ candidatePath }) => {
     await writeFile(join(candidatePath, "candidate.md"), "Candidate memory.\n");
-    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "candidate.md", sources: ["session://session-one"], dreamId: manifest.id })}\n`);
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "candidate.md", sources: [sessionSource("session-one")], dreamId: manifest.id })}\n`);
   } });
   const mount = join(value.root, "advance-target");
   await value.stores.materialize(value.target, mount);
@@ -319,15 +343,15 @@ test("a resumed promotion preserves an explicit allow-stale decision", async (t)
 test("a recovered stale promotion audits the Store it actually replaced", async (t) => {
   const value = await fixture();
   t.after(() => rm(value.root, { recursive: true, force: true }));
-  const staleDream = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["stale-session"] });
+  const staleDream = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["stale-session"] });
   const staleSucceeded = await value.dreams.execute(staleDream.id, { execute: async ({ candidatePath }) => {
     await writeFile(join(candidatePath, "stale.md"), "Stale candidate memory.\n");
-    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "stale.md", sources: ["session://stale-session"], dreamId: staleDream.id })}\n`);
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "stale.md", sources: [sessionSource("stale-session")], dreamId: staleDream.id })}\n`);
   } });
-  const newerDream = await value.dreams.start({ targetStoreId: value.target.id, sessionIds: ["newer-session"] });
+  const newerDream = await startDream(value.dreams, { targetStoreId: value.target.id, sessionIds: ["newer-session"] });
   await value.dreams.execute(newerDream.id, { execute: async ({ candidatePath }) => {
     await writeFile(join(candidatePath, "newer.md"), "Newer candidate memory.\n");
-    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "newer.md", sources: ["session://newer-session"], dreamId: newerDream.id })}\n`);
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "newer.md", sources: [sessionSource("newer-session")], dreamId: newerDream.id })}\n`);
   } });
   await value.dreams.promote(newerDream.id);
 
@@ -369,10 +393,10 @@ test("promotion changes the Store resolved for future repository sessions", asyn
   const stores = new StoreService(data, registry, git, audit);
   const dreams = new DreamService(data, registry, stores, git, new VerificationService(stores, git), audit);
   const original = await stores.resolveRepositoryStore(repositoryRoot);
-  const manifest = await dreams.start({ targetStoreId: original.id, sessionIds: ["session-one"] });
+  const manifest = await startDream(dreams, { targetStoreId: original.id, sessionIds: ["session-one"] });
   await dreams.execute(manifest.id, { execute: async ({ candidatePath }) => {
     await writeFile(join(candidatePath, "decision.md"), "Use stable identifiers.\n");
-    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "decision.md", sources: ["session://session-one"], dreamId: manifest.id })}\n`);
+    await writeFile(join(candidatePath, ".pi-dream", "provenance.jsonl"), `${JSON.stringify({ path: "decision.md", sources: [sessionSource("session-one")], dreamId: manifest.id })}\n`);
   } });
   await dreams.promote(manifest.id);
   const future = await stores.resolveRepositoryStore(repositoryRoot);

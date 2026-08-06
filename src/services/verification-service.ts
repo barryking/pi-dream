@@ -77,7 +77,7 @@ export class VerificationService {
     if (reference.kind === "session") {
       if (!manifest.sessionIds.includes(reference.sessionId)) return false;
       const prepared = manifest.sessions.find((item) => item.id === reference.sessionId);
-      if (!prepared) return reference.entryId === undefined;
+      if (!prepared) return false;
       return reference.entryId !== undefined && prepared.entryIds.includes(reference.entryId);
     }
 
