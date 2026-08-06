@@ -164,7 +164,7 @@ async function runDream(runtime: Runtime, words: string[], ctx: ExtensionCommand
     } else if (complete.state === "cancelled") {
       ctx.ui.notify(dreamCancellationMessage(), "info");
     } else {
-      ctx.ui.notify(dreamFailureMessage(), "error");
+      notify(ctx, dreamFailureMessage());
     }
   });
   return true;
