@@ -183,6 +183,20 @@ A Pi skill is loaded on demand and supplies instructions, scripts, or references
 
 Pi Dream therefore ships as an extension only. A later optional operator skill may document advanced workflows, but it must be marked for explicit invocation and must not be required for correct memory behaviour.
 
+### 4.6 Read-only consumer API
+
+The package exposes an optional `pi-dream/interop` library entry point for local consumers that need promoted memory without an Extension API instance. This entry point is generic and contains no consumer-specific workflow concepts.
+
+The API has three operations:
+
+1. `discover(cwd)` returns the active Repository Store version and its Primary Workspace Store version, when one exists.
+2. `search(context, query)` performs one deterministic local text search across those exact versions.
+3. `read(reference)` returns one document from the exact referenced Store commit.
+
+Every public document reference contains the Store ID, display name, repository-or-workspace scope, commit, relative path, and SHA-256 digest. A newer active mapping cannot alter an existing reference. Search makes no model or network call, returns at most eight hits, reads at most 100 KiB per document, and scans at most 1 MiB in total.
+
+Importing the entry point must not register commands or event handlers. Constructing or using the reader must not initialize a registry, acquire a write lock, create a worktree, append an audit event, update a ref, or otherwise write beneath `PI_DREAM_HOME`. The reader applies Store metadata, safe-path, regular-file, UTF-8, document-size, and likely-secret checks before exposing content. Stable error codes distinguish uninitialized and unhealthy providers, unmanaged repositories, invalid contexts or references, missing versions or documents, and unsafe documents.
+
 ## 5. Domain model
 
 The canonical internal and user-facing language is also recorded in [terminology.md](terminology.md).

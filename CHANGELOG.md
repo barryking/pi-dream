@@ -6,6 +6,12 @@ Notable user-facing changes are recorded here. Pi Dream follows [Semantic Versio
 
 Nothing yet.
 
+## 0.3.0 - 2026-08-06
+
+### Added
+
+- A generic, side-effect-free `pi-dream/interop` reader for bounded search and exact-version reads of a repository's promoted memory and Primary shared memory.
+
 ## 0.2.1 - 2026-08-05
 
 ### Fixed

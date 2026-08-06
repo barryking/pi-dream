@@ -10,5 +10,5 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["index.ts", "src/**/*.ts", "extensions/**/*.ts", "test/**/*.ts"]
+  "include": ["index.ts", "interop.ts", "src/**/*.ts", "extensions/**/*.ts", "test/**/*.ts"]
 }
