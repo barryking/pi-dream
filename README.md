@@ -191,6 +191,25 @@ For scripts and advanced use, the same one-dream-only memory can be supplied by 
 /dream run --source store_…
 ```
 
+## Read-only library API
+
+Other local extensions can consume promoted memory without depending on Pi Dream's registry, worktrees, or extension runtime. The optional `pi-dream/interop` entry point is side-effect free: importing it registers no commands or event handlers, and constructing its reader does not create or modify Pi Dream state.
+
+```ts
+import { createMemoryReader } from "pi-dream/interop";
+
+const memory = await createMemoryReader();
+const context = await memory.discover(process.cwd());
+const hits = await memory.search(context, "stable public identifiers");
+const document = hits[0] ? await memory.read(hits[0]) : undefined;
+```
+
+`discover` returns the active Repository Store and, when configured, its Primary shared-memory Store. It never returns unrelated Stores. Each Store version and search hit is pinned to an exact Git commit; `read` continues to use that commit after a newer memory becomes active and verifies the document's SHA-256 reference before returning it.
+
+Search is local, deterministic, and bounded. It makes no model or network call, returns at most eight results, reads at most 100 KiB per document, and scans at most 1 MiB per request. The same path, symlink, UTF-8, metadata, size, and likely-secret policies used by normal Store validation protect exposed documents.
+
+The reader has no mutation methods: it cannot attach a Store, write memory, start a dream, create a Candidate, or promote a version. Provider failures throw `DreamMemoryError` with a stable `code`; package absence remains the consumer's normal exact module-not-found case, while an installed but uninitialized or unhealthy provider reports `DREAM_NOT_INITIALIZED` or `DREAM_PROVIDER_UNHEALTHY`.
+
 ## Safety and local data
 
 All state lives under `~/.pi/dream`, or `PI_DREAM_HOME` when explicitly overridden. Pi Dream uses separate Store refs and managed worktrees, atomic registry writes, compare-and-swap ref updates, recovery refs, and owner-only files.

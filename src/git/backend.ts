@@ -4,29 +4,12 @@ import { spawn } from "node:child_process";
 import { DreamError } from "../core/errors.js";
 
 export interface GitResult { stdout: string; stderr: string; }
+export interface GitTreeEntry { mode: string; type: string; hash: string; size: number; path: string; }
 
 export class GitStoreBackend {
   async run(args: string[], options: { cwd?: string } = {}): Promise<GitResult> {
-    return new Promise((resolve, reject) => {
-      const child = spawn("git", ["-c", "core.hooksPath=/dev/null", ...args], {
-        cwd: options.cwd,
-        env: {
-          ...process.env,
-          GIT_TERMINAL_PROMPT: "0",
-          GIT_AUTHOR_NAME: "Pi Dream",
-          GIT_AUTHOR_EMAIL: "pi-dream@localhost",
-          GIT_COMMITTER_NAME: "Pi Dream",
-          GIT_COMMITTER_EMAIL: "pi-dream@localhost",
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      let stdout = "";
-      let stderr = "";
-      child.stdout.on("data", (chunk: Buffer) => { stdout += chunk; });
-      child.stderr.on("data", (chunk: Buffer) => { stderr += chunk; });
-      child.on("error", reject);
-      child.on("close", (code) => code === 0 ? resolve({ stdout: stdout.trim(), stderr: stderr.trim() }) : reject(new DreamError(`git ${args.join(" ")} failed: ${stderr.trim()}`, "GIT_FAILED")));
-    });
+    const result = await this.runRaw(args, options);
+    return { stdout: result.stdout.toString("utf8").trim(), stderr: result.stderr };
   }
 
   async ensureBareRepository(path: string): Promise<void> {
@@ -43,6 +26,21 @@ export class GitStoreBackend {
 
   async readRef(barePath: string, ref: string): Promise<string> {
     return (await this.run(["--git-dir", barePath, "rev-parse", ref])).stdout;
+  }
+
+  async listTree(barePath: string, commit: string): Promise<GitTreeEntry[]> {
+    const { stdout } = await this.runRaw(["--git-dir", barePath, "ls-tree", "-r", "-l", "-z", commit]);
+    return stdout.toString("utf8").split("\0").filter(Boolean).map((line) => {
+      const separator = line.indexOf("\t");
+      const header = separator >= 0 ? line.slice(0, separator) : "";
+      const path = separator >= 0 ? line.slice(separator + 1) : "";
+      const [mode = "", type = "", hash = "", sizeText = ""] = header.split(/ +/);
+      return { mode, type, hash, size: Number(sizeText), path };
+    });
+  }
+
+  async readBlob(barePath: string, commit: string, path: string): Promise<Buffer> {
+    return (await this.runRaw(["--git-dir", barePath, "show", `${commit}:${path}`])).stdout;
   }
 
   async addWorktree(barePath: string, worktree: string, commit: string): Promise<void> {
@@ -71,5 +69,30 @@ export class GitStoreBackend {
 
   async diff(barePath: string, from: string, to: string): Promise<string> {
     return (await this.run(["--git-dir", barePath, "diff", "--no-ext-diff", from, to])).stdout;
+  }
+
+  private async runRaw(args: string[], options: { cwd?: string } = {}): Promise<{ stdout: Buffer; stderr: string }> {
+    return new Promise((resolve, reject) => {
+      const child = spawn("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+        cwd: options.cwd,
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_AUTHOR_NAME: "Pi Dream",
+          GIT_AUTHOR_EMAIL: "pi-dream@localhost",
+          GIT_COMMITTER_NAME: "Pi Dream",
+          GIT_COMMITTER_EMAIL: "pi-dream@localhost",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const chunks: Buffer[] = [];
+      let stderr = "";
+      child.stdout.on("data", (chunk: Buffer) => { chunks.push(chunk); });
+      child.stderr.on("data", (chunk: Buffer) => { stderr += chunk; });
+      child.on("error", reject);
+      child.on("close", (code) => code === 0
+        ? resolve({ stdout: Buffer.concat(chunks), stderr: stderr.trim() })
+        : reject(new DreamError(`git ${args.join(" ")} failed: ${stderr.trim()}`, "GIT_FAILED")));
+    });
   }
 }

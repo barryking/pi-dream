@@ -1,11 +1,16 @@
 {
   "name": "pi-dream",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Durable, reviewable memory stores and asynchronous dreams for Pi.",
   "author": "Barry King",
   "type": "module",
   "license": "MIT",
-  "keywords": ["pi-package", "pi", "memory", "agent"],
+  "keywords": [
+    "pi-package",
+    "pi",
+    "memory",
+    "agent"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/barryking/pi-dream.git"
@@ -14,9 +19,22 @@
   "bugs": {
     "url": "https://github.com/barryking/pi-dream/issues"
   },
-  "files": ["index.ts", "extensions", "src", "README.md", "LICENSE"],
+  "files": [
+    "index.ts",
+    "interop.ts",
+    "extensions",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": "./index.ts",
+    "./interop": "./interop.ts"
+  },
   "pi": {
-    "extensions": ["./index.ts"]
+    "extensions": [
+      "./index.ts"
+    ]
   },
   "scripts": {
     "test": "node test/run-tests.mjs",
